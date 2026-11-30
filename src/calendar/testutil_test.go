@@ -44,6 +44,7 @@ type fakeStore struct {
 	queue       []Queued
 	failNext    error
 	boundsAsked [][2]time.Time
+	handoff     bool
 }
 
 func newFake(t testing.TB) *fakeStore {
@@ -77,6 +78,7 @@ func (f *fakeStore) Shop() (Shop, error)              { return f.shop, nil }
 func (f *fakeStore) Staff() ([]Staff, error)          { return f.staff, nil }
 func (f *fakeStore) Services() ([]ServiceInfo, error) { return f.services, nil }
 func (f *fakeStore) Policy() (engine.Policy, error)   { return f.policy, nil }
+func (f *fakeStore) Handoff() (bool, error)           { return f.handoff, nil }
 func (f *fakeStore) Queue() ([]Queued, error)         { return append([]Queued(nil), f.queue...), nil }
 
 func (f *fakeStore) Bookings(from, to time.Time) ([]Booking, error) {

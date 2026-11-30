@@ -396,6 +396,7 @@ func (h *Handler) saveSettings(ctx context.Context, f formValues) error {
 		*p.dst = n
 	}
 	cur.AllowDoubleBooking = f.flag("allow_double_booking")
+	cur.CheckoutHandoff = f.flag("checkout_handoff")
 	cur.ShopZone = f.str("shop_zone")
 	cur.Currency = strings.ToUpper(f.str("currency"))
 	return h.Repo.SaveSettings(ctx, cur)

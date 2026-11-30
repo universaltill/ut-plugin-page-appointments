@@ -21,6 +21,7 @@ type env struct {
 	t        tr
 	now      time.Time
 	op       *Operator
+	viewName string
 }
 
 func (d Deps) load(a Ask) (*env, error) {
@@ -52,7 +53,7 @@ func (d Deps) load(a Ask) (*env, error) {
 		loc2 = loc2[:i]
 	}
 	return &env{deps: d, shop: shop, loc: loc, staff: staff, services: svcs, policy: pol,
-		t: tr{locale: loc2}, now: a.Now.UTC(), op: a.Operator}, nil
+		t: tr{locale: loc2}, now: a.Now.UTC(), op: a.Operator, viewName: a.View}, nil
 }
 
 func (e *env) date(t time.Time) engine.Date {

@@ -74,6 +74,10 @@ type Settings struct {
 	ShopZone      string
 	RetentionDays int
 	Currency      string
+	// CheckoutHandoff is the dark switch of ut-docs#7115 (setting
+	// checkout_handoff, default off): the sell-screen "Take to till" buttons
+	// and the completion on sale.completed.
+	CheckoutHandoff bool
 }
 
 // DefaultSettings are the documented defaults (UK shop).
@@ -327,6 +331,8 @@ func (r *Repository) Settings(ctx context.Context) (Settings, error) {
 			s.OverrunMin = n
 		case "allow_double_booking":
 			s.AllowDoubleBooking = v == "1"
+		case "checkout_handoff":
+			s.CheckoutHandoff = v == "1"
 		}
 	}
 	return s, nil
@@ -378,6 +384,7 @@ func (r *Repository) SaveSettings(ctx context.Context, s Settings) error {
 		{"retention_days", strconv.Itoa(s.RetentionDays)}, {"slot_step_min", strconv.Itoa(s.SlotStepMin)},
 		{"no_show_grace_min", strconv.Itoa(s.NoShowGraceMin)}, {"late_cancel_hours", strconv.Itoa(s.LateCancelHours)},
 		{"overrun_min", strconv.Itoa(s.OverrunMin)}, {"allow_double_booking", strconv.Itoa(b2i(s.AllowDoubleBooking))},
+		{"checkout_handoff", strconv.Itoa(b2i(s.CheckoutHandoff))},
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()

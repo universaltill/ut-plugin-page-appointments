@@ -4,8 +4,8 @@
 // publisher state, and the manual "complete by picking the receipt" path.
 //
 // Nothing here talks to the till. Every host contact is a small interface
-// (Store, Publisher, ReceiptChecker, Clock). README.md lists which core seam
-// each function waits for. Binding rules (appointment-v1.md section 6): no
+// (Store, Publisher, ReceiptChecker, Clock). README.md lists what each function does
+// and the v1 limits. Binding rules (appointment-v1.md section 6): no
 // deposit logic, and no client name on the basket line or the receipt.
 package checkout
 
@@ -20,9 +20,13 @@ import (
 	"github.com/universaltill/ut-plugin-page-appointments/src/engine"
 )
 
+// PluginID is the manifest id (a test pins it to manifest.json and to
+// app.PluginID). A sale line counts only when its ref_plugin is this id.
+const PluginID = "com.universaltill.page-appointments"
+
 // EventName is the only name the plugin may publish: <plugin id>.<name>.
 // A test pins it to manifest.json.
-const EventName = "com.universaltill.page-appointments.appointment.completed"
+const EventName = PluginID + ".appointment.completed"
 
 // Errors.
 var (
@@ -96,18 +100,31 @@ func ParseRef(ref string) (appointmentID string, line int, ok bool) {
 	return id, n, true
 }
 
-// SaleLine and SaleCompleted mirror the parts of the core sale.completed
-// payload this plugin reads. Ref is the per-line echo that core does not
-// provide yet (see README).
+// SaleLine and SaleCompleted mirror the parts of core's sale.completed payload
+// this plugin reads (universal-till internal/plugins/ipc.go SaleCompletedEvent
+// and SaleLineItem; the JSON tags are pinned by a test). Ref and RefPlugin are
+// the per-line echo of the ref this plugin put on a basket line from the
+// sell-screen overlay (ut-docs#7206); core omits both on a line without one.
+// Quantity is decimal in core (weighed goods) and never used here.
 type SaleLine struct {
-	SKU string `json:"sku"`
-	Qty int    `json:"qty"`
-	Ref string `json:"ref,omitempty"`
+	SKU       string  `json:"sku"`
+	Quantity  float64 `json:"quantity"`
+	Ref       string  `json:"ref,omitempty"`
+	RefPlugin string  `json:"ref_plugin,omitempty"`
 }
 
-// SaleCompleted is the subscribed event payload.
+// SaleTypeSale is the only core sale_type that completes a visit. Core sends
+// "sale" or "return" today; anything else (a return, a missing or a future
+// type) is ignored, so an unknown kind of sale fails closed and staff complete
+// the visit by choosing its receipt.
+const SaleTypeSale = "sale"
+
+// SaleCompleted is the subscribed event payload. SaleType is "sale" or
+// "return"; CashierID is the actor recorded on the completion ("" allowed).
 type SaleCompleted struct {
 	SaleID    string     `json:"sale_id"`
+	SaleType  string     `json:"sale_type"`
+	CashierID string     `json:"cashier_id"`
 	LineItems []SaleLine `json:"line_items"`
 }
 
@@ -185,16 +202,23 @@ type Processor struct {
 }
 
 // HandleSaleCompleted completes every appointment whose lines all appear in
-// the sale by ref. Redelivery of the same sale is a no-op. Unpublished
+// the sale by ref (only lines whose ref_plugin is this plugin; only a sale of
+// type "sale": a return or an unknown type is ignored). Redelivery of the same sale is a no-op. Unpublished
 // completions are flushed at the end, whatever the outcome.
 func (p *Processor) HandleSaleCompleted(s SaleCompleted, actor string) ([]Result, error) {
 	saleID := strings.TrimSpace(s.SaleID)
 	if saleID == "" {
 		return nil, engine.ErrSaleRefRequired
 	}
+	if s.SaleType != SaleTypeSale {
+		return nil, nil // a return, or a type this plugin does not know, never completes a visit
+	}
 	seen := map[string]map[int]bool{}
 	var ids []string
 	for _, l := range s.LineItems {
+		if l.RefPlugin != PluginID {
+			continue // another plugin's ref, or none: never ours
+		}
 		id, n, ok := ParseRef(l.Ref)
 		if !ok {
 			continue

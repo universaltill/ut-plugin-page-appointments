@@ -606,3 +606,28 @@ func TestConcurrentCreates_OneWins(t *testing.T) {
 }
 
 func newMem() *memdb.DB { return memdb.New() }
+
+// ut-docs#7115: the checkout handoff switch is stored like the other
+// settings, defaults to off, and a stored "0" is off too.
+func TestSettings_CheckoutHandoffDefaultsOffAndRoundTrips(t *testing.T) {
+	forEachBackend(t, func(t *testing.T, e *env) {
+		s, err := e.repo.Settings(ctx)
+		if err != nil || s.CheckoutHandoff || store.DefaultSettings().CheckoutHandoff {
+			t.Fatalf("default must be off: %v %+v", err, s)
+		}
+		s.CheckoutHandoff = true
+		if err := e.repo.SaveSettings(ctx, s); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := e.repo.Settings(ctx); !got.CheckoutHandoff {
+			t.Fatal("on did not round trip")
+		}
+		s.CheckoutHandoff = false
+		if err := e.repo.SaveSettings(ctx, s); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := e.repo.Settings(ctx); got.CheckoutHandoff {
+			t.Fatal("off did not round trip")
+		}
+	})
+}

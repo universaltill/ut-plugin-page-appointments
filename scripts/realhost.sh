@@ -8,6 +8,7 @@
 # Default runs the wiring test (#7208). The acceptance-evidence tests for
 # #7113/#7114 (docs/evidence-7113-7114.md) run ONE at a time, e.g.
 #   scripts/realhost.sh /path/to/universal-till TestApptEvidence_Privacy_7113_7114
+# The checkout handoff (ut-docs#7115) is TestAppointmentsRealHost_7115.
 # The test file is copied into the checkout, run, and removed again; nothing
 # is committed there. Not part of verify.sh (it needs the till repo).
 set -euo pipefail
@@ -22,7 +23,9 @@ ARTIFACT="$PWD/dist/${ID}_${VERSION}_universal.tar.gz"
 RUN=${2:-TestAppointmentsRealHost_7208}
 DEST="$TILL/internal/plugins/zz_appointments_realhost_test.go"
 DEST2="$TILL/internal/plugins/zz_appointments_evidence_test.go"
-trap 'rm -f "$DEST" "$DEST2"' EXIT
+DEST3="$TILL/internal/plugins/zz_appointments_handoff_test.go"
+trap 'rm -f "$DEST" "$DEST2" "$DEST3"' EXIT
 cp scripts/realhost/appointments_realhost_test.go.txt "$DEST"
 cp scripts/realhost/appointments_evidence_test.go.txt "$DEST2"
+cp scripts/realhost/appointments_handoff_test.go.txt "$DEST3"
 (cd "$TILL" && APPT_ARTIFACT="$ARTIFACT" go test ./internal/plugins -run "^(${RUN})\$" -count=1 -v)

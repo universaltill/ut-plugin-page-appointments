@@ -20,5 +20,26 @@ published until ADR-0221 is accepted and the owner enables publishing.
   manifest declares `records:sync` and `records_forward.snapshots`.
 - Retention purge: the schedule tick blanks expired names; opening the
   calendar only clears yesterday's walk-in queue (#7268).
-- Not yet: provider calendars, deposits, reminders, the basket seam (the till
-  does not yet echo a per-line `ref`, so completion is by picking the receipt).
+- Checkout handoff (ut-docs#7115, dark: setting `checkout_handoff`, default
+  off, manager toggle on the Settings page). When on, the sell-screen
+  Appointments button opens the overlay view `appointments.till`, which lists
+  a "Take to till" button per service of each checked-in visit (core
+  `suggestions`, `add_to_basket` with ref `appt:<id>:<i>`, priced from the
+  catalogue by the till). The plugin hook `sale.completed` completes the visit
+  once every service line (matched by `ref` and `ref_plugin` = this plugin) is
+  in a paid sale; redelivery changes nothing. Main till only: on a replica,
+  and whenever the event is lost, complete a visit by choosing its receipt.
+  `appointments.today` (the nav page) never offers the buttons, because core
+  refuses suggestions outside the overlay. Only a sale of type `sale` counts:
+  a return, or a type this plugin does not know, completes nothing.
+- NOT dark, whatever the switch says: the manifest page entry `till` (needed
+  so the button can open the view) is also a menu tile, "Appointments at the
+  till". With the switch off it shows the same content as "Appointments
+  today". With the switch on, core refuses that page whenever it holds a
+  "Take to till" button. So: do not turn `checkout_handoff` on for any shop
+  and do not publish this version until core has an overlay-only page entry
+  (ut-docs#7487). The hook also means the till starts this plugin on every
+  completed sale, switch on or off (it returns at once when off).
+- Not yet: provider calendars, deposits, reminders, phone requests from a
+  replica (#7121), `min_pos_version` (set at release to the first stable till
+  with ut-docs#7206 and universal-till#2811).
