@@ -1,0 +1,213 @@
+package plugins
+
+// COPIED into the till's internal/plugins by scripts/realhost.sh next to the
+// other appointments_*_test.go.txt files (it reuses apptEv and apptExtract);
+// never committed there. Real-host evidence for ut-docs#7115 (checkout
+// handoff): the REAL manifest validator (sale.completed hook, the overlay
+// button's opens_view page entry), the packaged wasm guest on the real wazero
+// host, and the sale.completed payload marshalled from core's OWN
+// SaleCompletedEvent/SaleLineItem structs (so a JSON tag drift in core fails
+// here, and a drift in the plugin fails the plugin's pinned wire test).
+//
+// NOT covered here (package plugins cannot import internal/pluginview or
+// internal/pages): core's overlay document validator and the signed pick
+// route. Those need a pages-level harness; docs/evidence-7115.md says so.
+//
+//	APPT_ARTIFACT=... go test ./internal/plugins -run TestAppointmentsRealHost_7115
+
+import (
+	"encoding/json"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+)
+
+// sendAt is apptEv.send with the event time chosen, so the plugin's "today"
+// is the day the booking was made on (the harness books tomorrow).
+func (h *apptEv) sendAt(ts time.Time, typ string, payload any) string {
+	h.t.Helper()
+	w := NewWasmRuntime(h.t.TempDir())
+	defer w.Close(h.ctx)
+	if err := w.load(h.id, "1.0.0", h.wasm); err != nil {
+		h.t.Fatalf("load: %v", err)
+	}
+	w.mu.Lock()
+	w.db = h.database.DB
+	w.mu.Unlock()
+	body, _ := json.Marshal(payload)
+	out, err := w.HandleEvent(h.ctx, h.id, Event{ID: "ev", Type: typ, Timestamp: ts, Payload: body})
+	if err != nil {
+		h.t.Fatalf("%s: %v", typ, err)
+	}
+	h.outputs = append(h.outputs, string(out))
+	return string(out)
+}
+
+func TestAppointmentsRealHost_7115(t *testing.T) {
+	h := newApptEv(t)
+	h.install()
+	h.setup()
+	m := h.m
+
+	// 1. the real manifest validator accepted the new manifest (hook, page
+	// entry, button opens_view); the hook is really declared.
+	hook := false
+	for _, k := range m.Hooks {
+		if k.Event == "sale.completed" {
+			hook = true
+		}
+	}
+	if !hook {
+		t.Fatalf("manifest has no sale.completed hook: %+v", m.Hooks)
+	}
+	tillPage, btn := false, ""
+	for _, e := range m.Entries {
+		if e.Type == "page" && e.View == "appointments.till" && e.Route == "/plugin/appointments/till" {
+			tillPage = true
+		}
+		if e.Type == "button" {
+			btn = e.OpensView
+		}
+	}
+	if !tillPage || btn != "appointments.till" {
+		t.Fatalf("till page entry %v, button opens %q", tillPage, btn)
+	}
+
+	loc := h.loc
+	d0, _ := time.Parse("2006-01-02", h.date)
+	now := time.Date(d0.Year(), d0.Month(), d0.Day(), 8, 0, 0, 0, loc) // the plugin's "today" = h.date
+	view := func(v string) string {
+		return h.sendAt(now, "ui.view.ask", map[string]any{"view": v, "locale": "en"})
+	}
+	act := func(v, a string, f map[string]any) string {
+		return h.sendAt(now, "ui.action.ask", map[string]any{"view": v, "action": a, "locale": "en", "form": f})
+	}
+
+	// 2. switch OFF by default: the overlay carries no trace of the feature
+	h.create("Zoe", 10, 0, nil)
+	if o := view("appointments.till"); strings.Contains(o, "suggestions") || strings.Contains(o, "appt:") {
+		t.Fatalf("default-off till view offers suggestions: %s", o)
+	}
+	// 3. switch on through the real settings action (manager-only page)
+	settings := map[string]any{"slot_step_min": "15", "no_show_grace_min": "10", "late_cancel_hours": "0", "overrun_min": "5",
+		"allow_double_booking": false, "checkout_handoff": true, "retention_days": "90", "shop_zone": "Europe/London", "currency": "GBP"}
+	if o := act("appointments.settings", "save_settings", settings); strings.Contains(o, `"level":"error"`) {
+		t.Fatalf("save_settings: %s", o)
+	}
+	if n := h.count(`SELECT count(*) FROM settings WHERE key='checkout_handoff' AND value='1'`); n != 1 {
+		t.Fatalf("checkout_handoff not stored on (%d)", n)
+	}
+	// booked, not yet checked in: the hint only
+	if o := view("appointments.till"); strings.Contains(o, `"type":"suggestions"`) || !strings.Contains(o, "appt.cal.till_hint") {
+		t.Fatalf("booked visit: %s", o)
+	}
+	// 4. check in from the overlay (view appointments.till): the answer is the
+	// till document with the Take-to-till section
+	tok := regexp.MustCompile(`"action":"ci_([0-9a-f_]{36})"`).FindStringSubmatch(view("appointments.till"))
+	if tok == nil {
+		t.Fatalf("no check-in button in the till view")
+	}
+	id := strings.ReplaceAll(tok[1], "_", "-")
+	out := act("appointments.till", "ci_"+tok[1], nil)
+	ref := "appt:" + id + ":0"
+	for _, want := range []string{`"type":"suggestions"`, `"ref":"` + ref + `"`, `"sku":"cut"`, `"qty":1`, `"literal":"Haircut"`, `"literal":"Take to till: 10:00, Zoe"`} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("till answer lacks %s:\n%s", want, out)
+		}
+	}
+	// the pick buttons (everything inside "suggestions") carry no client name
+	// or amount; the heading and the table may show the first name
+	var doc struct {
+		Document struct {
+			Components []map[string]any `json:"components"`
+		} `json:"document"`
+	}
+	if err := json.Unmarshal([]byte(out), &doc); err != nil {
+		t.Fatal(err)
+	}
+	picks := 0
+	for _, c := range doc.Document.Components {
+		if c["type"] != "suggestions" {
+			continue
+		}
+		picks++
+		b, _ := json.Marshal(c)
+		for _, bad := range []string{"Zoe", "2500", "25.00", "price", "amount", "@"} {
+			if strings.Contains(string(b), bad) {
+				t.Errorf("suggestions hold %q: %s", bad, b)
+			}
+		}
+	}
+	if picks != 1 {
+		t.Fatalf("suggestion components %d", picks)
+	}
+	// the nav page never emits suggestions (core refuses them outside the overlay)
+	if o := view("appointments.today"); strings.Contains(o, "suggestions") {
+		t.Fatalf("the nav page emitted suggestions: %s", o)
+	}
+
+	// 5. the sale.completed payload as CORE marshals it
+	sale := func(id, saleType, refPlugin, ref string) SaleCompletedEvent {
+		return SaleCompletedEvent{SaleID: id, SaleType: saleType, CashierID: "u-cash", Currency: "GBP", TotalCents: 2500,
+			LineItems: []SaleLineItem{{SKU: "cut", Name: "Haircut", Quantity: 1, UnitPriceCents: 2500, TotalCents: 2500, Ref: ref, RefPlugin: refPlugin}}}
+	}
+	state := func() (string, string) {
+		var rows []map[string]any
+		if err := json.Unmarshal([]byte(h.rows(`SELECT state, coalesce(sale_ref,'') AS sale_ref FROM appointments WHERE id = ?`, id)), &rows); err != nil || len(rows) != 1 {
+			t.Fatalf("state row: %v %v", err, rows)
+		}
+		return rows[0]["state"].(string), rows[0]["sale_ref"].(string)
+	}
+	// not ours / a return / no ref: nothing happens
+	h.sendAt(now, "sale.completed", sale("sale-x1", "sale", "com.evil.plugin", ref))
+	h.sendAt(now, "sale.completed", sale("sale-x2", "return", h.id, ref))
+	h.sendAt(now, "sale.completed", sale("sale-x3", "sale", "", ""))
+	if s, _ := state(); s != "checked_in" {
+		t.Fatalf("a foreign, return or ref-less sale moved the visit to %s", s)
+	}
+	// the real thing, delivered three times
+	for i := 0; i < 3; i++ {
+		h.sendAt(now, "sale.completed", sale("sale-7115", "sale", h.id, ref))
+	}
+	if s, sr := state(); s != "completed" || sr != "sale-7115" {
+		t.Fatalf("state %s sale_ref %s", s, sr)
+	}
+	if n := h.count(`SELECT count(*) FROM completion_outbox WHERE appointment_id = ?`, id); n != 1 {
+		t.Fatalf("outbox rows %d, want 1", n)
+	}
+	if n := h.count(`SELECT count(*) FROM appointment_events WHERE appointment_id = ? AND to_state = 'completed'`, id); n != 1 {
+		t.Fatalf("completed events %d, want 1", n)
+	}
+	t.Logf("outbox published flag: %s (event_publish result of the real host)", h.rows(`SELECT published FROM completion_outbox WHERE appointment_id = ?`, id))
+
+	// 6. switch OFF again: a new checked-in visit is not completed by a sale
+	h.create("Kim", 11, 0, nil)
+	tok2 := regexp.MustCompile(`"action":"ci_([0-9a-f_]{36})"`).FindStringSubmatch(view("appointments.till"))
+	if tok2 == nil {
+		t.Fatal("no check-in button for the second visit")
+	}
+	id2 := strings.ReplaceAll(tok2[1], "_", "-")
+	act("appointments.till", "ci_"+tok2[1], nil)
+	settings["checkout_handoff"] = false
+	act("appointments.settings", "save_settings", settings)
+	if o := view("appointments.till"); strings.Contains(o, "suggestions") {
+		t.Fatalf("suggestions with the switch off: %s", o)
+	}
+	h.sendAt(now, "sale.completed", sale("sale-off", "sale", h.id, "appt:"+id2+":0"))
+	var rows []map[string]any
+	_ = json.Unmarshal([]byte(h.rows(`SELECT state FROM appointments WHERE id = ?`, id2)), &rows)
+	if len(rows) != 1 || rows[0]["state"] != "checked_in" {
+		t.Fatalf("switch off, the sale still completed the visit: %v", rows)
+	}
+	// 7. privacy: the raw tables hold no client data beyond the first name
+	var dump strings.Builder
+	for _, tb := range []string{"appointments", "appointment_lines", "appointment_events", "completion_outbox", "settings"} {
+		dump.WriteString(h.rows(`SELECT * FROM ` + tb))
+	}
+	for _, bad := range []string{"@", "phone", "mobile"} {
+		if strings.Contains(dump.String(), bad) {
+			t.Errorf("tables hold %q", bad)
+		}
+	}
+}

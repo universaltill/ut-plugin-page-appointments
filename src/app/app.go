@@ -12,6 +12,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -42,6 +43,8 @@ const OriginTill = "main"
 const (
 	evViewAsk   = "ui.view.ask"
 	evActionAsk = "ui.action.ask"
+	// evSaleCompleted is core's sale.completed (manifest hook, ut-docs#7115).
+	evSaleCompleted = "sale.completed"
 )
 
 // Publisher is event_publish (checkout.Publisher), so tests can fake it.
@@ -68,7 +71,7 @@ type Deps struct {
 // Handlers returns the SDK handler table.
 func Handlers(d Deps) plugin.Handlers {
 	h := func(ev plugin.Event) (any, error) { return handle(d, ev) }
-	return plugin.Handlers{evViewAsk: h, evActionAsk: h, TickEvent: h}
+	return plugin.Handlers{evViewAsk: h, evActionAsk: h, evSaleCompleted: h, TickEvent: h}
 }
 
 type fixedClock struct{ t time.Time }
@@ -121,6 +124,8 @@ func handle(d Deps, ev plugin.Event) (any, error) {
 	switch ev.Type {
 	case TickEvent:
 		return nil, tick(ctx, repo, proc, d, now)
+	case evSaleCompleted:
+		return nil, onSaleCompleted(ctx, d, repo, proc, ev)
 	case evViewAsk, evActionAsk:
 	default:
 		return nil, nil
@@ -183,7 +188,7 @@ func handle(d Deps, ev plugin.Event) (any, error) {
 }
 
 func isCalendar(view string) bool {
-	return view == calendar.ViewDay || view == calendar.ViewToday
+	return view == calendar.ViewDay || view == calendar.ViewToday || view == calendar.ViewTill
 }
 
 func toAdminOperator(o *calendar.Operator) *admin.Operator {
@@ -191,6 +196,34 @@ func toAdminOperator(o *calendar.Operator) *admin.Operator {
 		return nil
 	}
 	return &admin.Operator{UserID: o.UserID, Role: o.Role, Permissions: o.Permissions}
+}
+
+// onSaleCompleted completes the visits whose service lines were all in a paid
+// sale (ut-docs#7115). Off by default (setting checkout_handoff): then it
+// returns without touching any data, and "Complete with a receipt" is the way
+// to finish a visit. A replica never completes: the appointment data lives on
+// the main till, and the line ref is not part of the sale sync. Only a store
+// failure is an error (the host treats the event as best effort and logs it);
+// a payload that does not decode is dropped, never retried.
+func onSaleCompleted(ctx context.Context, d Deps, repo *store.Repository, proc *checkout.Processor, ev plugin.Event) error {
+	if d.isReplica() {
+		return nil
+	}
+	set, err := repo.Settings(ctx)
+	if err != nil {
+		return err
+	}
+	if !set.CheckoutHandoff {
+		return nil
+	}
+	var s checkout.SaleCompleted
+	if err := ev.Decode(&s); err != nil {
+		return nil
+	}
+	if _, err = proc.HandleSaleCompleted(s, s.CashierID); errors.Is(err, engine.ErrSaleRefRequired) {
+		return nil // no sale id: nothing to complete, nothing to retry
+	}
+	return err
 }
 
 // tick is the schedule event: retention purge (names and the day's queue),

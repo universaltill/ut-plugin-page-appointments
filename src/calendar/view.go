@@ -11,6 +11,11 @@ import (
 const (
 	ViewDay   = "appointments.day"
 	ViewToday = "appointments.today"
+	// ViewTill is the sell-screen overlay with the "Take to till" suggestions
+	// (ut-docs#7115). Core accepts suggestions only when a view is opened over
+	// the sell screen and the ask carries no hint, so the overlay button opens
+	// this view and the nav page (ViewToday) never emits suggestions.
+	ViewTill = "appointments.till"
 )
 
 // Component is one view-document component. The view format refuses unknown
@@ -54,6 +59,19 @@ func notice(level string, t Component) Component {
 func button(action string, label Component, style string) Component {
 	return Component{"type": "button", "action": action, "label": label, "style": style}
 }
+
+// suggestionItem is one core "suggestions" entry: a service name, the start
+// time, and the add_to_basket effect with the opaque per-line ref. No price,
+// no client data: core prices from the catalogue and signs the button.
+func suggestionItem(label, detail, sku string, qty int, ref string) Component {
+	add := Component{"sku": sku, "qty": qty, "ref": ref}
+	return Component{"label": Lit(label), "detail": Lit(detail), "effect": Component{"add_to_basket": add}}
+}
+
+func suggestions(items ...Component) Component {
+	return Component{"type": "suggestions", "items": items}
+}
+
 func list(items ...Component) Component { return Component{"type": "list", "items": items} }
 func emptyState(title, body Component) Component {
 	return Component{"type": "empty_state", "title": title, "body": body}
@@ -98,6 +116,12 @@ const (
 	maxString     = 4096
 	maxAnswer     = 256 << 10
 )
+
+// maxSuggestions and suggestionRefRE are core's caps on a suggestions
+// component (pluginview/suggestions.go): 20 items, a ref is an id, never prose.
+const maxSuggestions = 20
+
+var suggestionRefRE = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,64}$`)
 
 var nameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_]{0,63}$`)
 
@@ -150,6 +174,25 @@ func CheckDocument(d Document) []string {
 			}
 			for _, it := range items {
 				checkText(w, it)
+			}
+		case "suggestions":
+			items, _ := c["items"].([]Component)
+			if len(items) == 0 || len(items) > maxSuggestions {
+				add("%s: %d items (1..%d)", w, len(items), maxSuggestions)
+			}
+			for i, it := range items {
+				checkText(fmt.Sprintf("%s item %d label", w, i), it["label"])
+				if it["detail"] != nil {
+					checkText(fmt.Sprintf("%s item %d detail", w, i), it["detail"])
+				}
+				eff, _ := it["effect"].(Component)
+				ab, _ := eff["add_to_basket"].(Component)
+				sku, _ := ab["sku"].(string)
+				qty, _ := ab["qty"].(int)
+				ref, _ := ab["ref"].(string)
+				if len(eff) != 1 || sku == "" || len(sku) > 128 || qty < 1 || qty > 999 || !suggestionRefRE.MatchString(ref) {
+					add("%s item %d: bad add_to_basket (sku %q qty %d ref %q)", w, i, sku, qty, ref)
+				}
 			}
 		case "empty_state":
 			checkText(w, c["title"])

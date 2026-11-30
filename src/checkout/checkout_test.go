@@ -221,9 +221,9 @@ func newProc(st *fakeStore, pub *fakePub) *Processor {
 }
 
 func sale(id string, refs ...string) SaleCompleted {
-	s := SaleCompleted{SaleID: id}
+	s := SaleCompleted{SaleID: id, SaleType: SaleTypeSale}
 	for _, r := range refs {
-		s.LineItems = append(s.LineItems, SaleLine{SKU: "x", Qty: 1, Ref: r})
+		s.LineItems = append(s.LineItems, SaleLine{SKU: "x", Quantity: 1, Ref: r, RefPlugin: PluginID})
 	}
 	return s
 }
@@ -515,5 +515,131 @@ func TestCompletionRacedByAnotherSaleIsOtherSale(t *testing.T) {
 	}
 	if len(st.outbox) != 0 {
 		t.Fatalf("outbox written: %+v", st.outbox)
+	}
+}
+
+// Wire pin (ut-docs#7115): the JSON below is what core's SaleCompletedEvent
+// marshals to (universal-till internal/plugins/ipc.go: sale_id, sale_type,
+// cashier_id, line_items[].sku / quantity / ref / ref_plugin). The real-host
+// test (scripts/realhost) marshals core's own struct, so a drift in either
+// place fails one of the two.
+const coreSaleCompletedJSON = `{"sale_id":"sale-77","receipt_no":"R-1","sale_type":"sale","currency":"GBP",
+"subtotal_cents":2500,"discount_cents":0,"tax_cents":500,"total_cents":3000,"customer_id":"","register_id":"r1",
+"cashier_id":"u-cash","payment_method":"cash","payments":[{"method":"cash","amount_cents":3000,"reference":""}],
+"line_items":[
+ {"item_id":"i1","variant_id":"","sku":"cut","name":"Cut","quantity":1,"unit_price_cents":2500,"discount_cents":0,"tax_rate_bp":2000,"tax_cents":500,"total_cents":3000,"ref":"appt:a1:0","ref_plugin":"com.universaltill.page-appointments"},
+ {"item_id":"i2","variant_id":"","sku":"mug","name":"Mug","quantity":2.5,"unit_price_cents":100,"discount_cents":0,"tax_rate_bp":0,"tax_cents":0,"total_cents":250}
+],"completed_at":"2026-01-14T10:00:00Z"}`
+
+func TestSaleCompletedWireTags_PinnedToCore(t *testing.T) {
+	var s SaleCompleted
+	if err := json.Unmarshal([]byte(coreSaleCompletedJSON), &s); err != nil {
+		t.Fatal(err)
+	}
+	if s.SaleID != "sale-77" || s.SaleType != "sale" || s.CashierID != "u-cash" {
+		t.Fatalf("header %+v", s)
+	}
+	if len(s.LineItems) != 2 {
+		t.Fatalf("lines %+v", s.LineItems)
+	}
+	l := s.LineItems[0]
+	if l.SKU != "cut" || l.Quantity != 1 || l.Ref != "appt:a1:0" || l.RefPlugin != PluginID {
+		t.Fatalf("line %+v", l)
+	}
+	if m := s.LineItems[1]; m.Quantity != 2.5 || m.Ref != "" || m.RefPlugin != "" {
+		t.Fatalf("weighed line %+v", m)
+	}
+}
+
+func TestPluginIDIsTheManifestID(t *testing.T) {
+	b, err := os.ReadFile("../../manifest.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(b, &m); err != nil || m.ID != PluginID {
+		t.Fatalf("manifest id %q vs PluginID %q (%v)", m.ID, PluginID, err)
+	}
+}
+
+func saleOf(id, refPlugin string, refs ...string) SaleCompleted {
+	s := SaleCompleted{SaleID: id, SaleType: SaleTypeSale}
+	for _, r := range refs {
+		s.LineItems = append(s.LineItems, SaleLine{SKU: "x", Quantity: 1, Ref: r, RefPlugin: refPlugin})
+	}
+	return s
+}
+
+// Another plugin (or a line with no ref_plugin) can never complete our
+// bookings, even with a ref that looks exactly like ours.
+func TestHandleSale_OnlyOwnRefPluginCounts(t *testing.T) {
+	for _, rp := range []string{"", "com.evil.plugin", PluginID + "x", strings.ToUpper(PluginID)} {
+		st := newStore(appt(engine.InService))
+		pub := &fakePub{}
+		p := newProc(st, pub)
+		r, err := p.HandleSaleCompleted(saleOf("sale-1", rp, "appt:a1:0", "appt:a1:1"), "u1")
+		if err != nil || len(r) != 0 {
+			t.Fatalf("ref_plugin %q: %+v %v", rp, r, err)
+		}
+		a, _, _ := st.Appointment("a1")
+		if a.State != engine.InService || len(st.events) != 0 || len(pub.got) != 0 {
+			t.Fatalf("ref_plugin %q changed data: %+v", rp, a)
+		}
+	}
+	st := newStore(appt(engine.InService))
+	p := newProc(st, &fakePub{})
+	r, err := p.HandleSaleCompleted(saleOf("sale-1", PluginID, "appt:a1:0", "appt:a1:1"), "u1")
+	if err != nil || len(r) != 1 || r[0].Outcome != Completed {
+		t.Fatalf("own ref_plugin: %+v %v", r, err)
+	}
+}
+
+// One own line and one foreign line with our ref shape: the foreign one is
+// not counted, so the booking stays incomplete.
+func TestHandleSale_ForeignLineDoesNotFillAGap(t *testing.T) {
+	st := newStore(appt(engine.InService))
+	p := newProc(st, &fakePub{})
+	s := saleOf("sale-1", PluginID, "appt:a1:0")
+	s.LineItems = append(s.LineItems, SaleLine{SKU: "x", Quantity: 1, Ref: "appt:a1:1", RefPlugin: "com.evil.plugin"})
+	r, err := p.HandleSaleCompleted(s, "u1")
+	if err != nil || len(r) != 1 || r[0].Outcome != Incomplete {
+		t.Fatalf("%+v %v", r, err)
+	}
+}
+
+func TestHandleSale_ReturnSaleIgnored(t *testing.T) {
+	st := newStore(appt(engine.InService))
+	pub := &fakePub{}
+	p := newProc(st, pub)
+	s := saleOf("sale-1", PluginID, "appt:a1:0", "appt:a1:1")
+	s.SaleType = "return"
+	r, err := p.HandleSaleCompleted(s, "u1")
+	if err != nil || len(r) != 0 {
+		t.Fatalf("%+v %v", r, err)
+	}
+	if a, _, _ := st.Appointment("a1"); a.State != engine.InService || len(pub.got) != 0 {
+		t.Fatalf("return changed data: %+v", a)
+	}
+}
+
+// Reviewer (7115): fail closed. Core knows "sale" and "return" today; a
+// missing or future sale_type must never complete a visit (the receipt
+// picker is the recovery).
+func TestHandleSale_OnlyASaleCompletes(t *testing.T) {
+	for _, typ := range []string{"", "return", "refund", "exchange", "Sale", " sale"} {
+		st := newStore(appt(engine.InService))
+		pub := &fakePub{}
+		p := newProc(st, pub)
+		s := saleOf("sale-1", PluginID, "appt:a1:0", "appt:a1:1")
+		s.SaleType = typ
+		r, err := p.HandleSaleCompleted(s, "u1")
+		if err != nil || len(r) != 0 {
+			t.Fatalf("sale_type %q: %+v %v", typ, r, err)
+		}
+		if a, _, _ := st.Appointment("a1"); a.State != engine.InService || len(st.events) != 0 || len(pub.got) != 0 {
+			t.Fatalf("sale_type %q changed data: %+v", typ, a)
+		}
 	}
 }

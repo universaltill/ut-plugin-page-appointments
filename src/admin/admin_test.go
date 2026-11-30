@@ -335,6 +335,7 @@ func TestLocale_EveryKeyDefinedAndUsed(t *testing.T) {
 	used["appointments.admin.saved"] = true
 	// keys the manifest names (entry label, retention reason); scripts/validate.sh checks they exist
 	used["appointments.nav.today"] = true
+	used["appointments.nav.till"] = true
 	used["appointments.retention.reason"] = true
 	var missing, unused []string
 	for k := range used {
@@ -768,5 +769,43 @@ func TestTableCellsComeFromTheBundle_N14(t *testing.T) {
 		if rows == 0 {
 			t.Errorf("%s: no table rows drawn", v)
 		}
+	}
+}
+
+// ut-docs#7115: the checkout_handoff toggle, off by default, manager-only
+// like the rest of the settings page, round-trips, and shows its help text.
+func TestSettings_CheckoutHandoffToggle(t *testing.T) {
+	h, repo := newHandler(t)
+	d := view(t, h, admin.ViewSettings, "")
+	if v := fieldValue(t, d, admin.ActSaveSettings, "checkout_handoff"); v != false {
+		t.Fatalf("default value %v, want false", v)
+	}
+	b, _ := json.Marshal(d)
+	for _, k := range []string{"appointments.admin.settings.field.checkout_handoff", "appointments.admin.settings.checkout_handoff_help"} {
+		if !strings.Contains(string(b), `"key":"`+k+`"`) {
+			t.Errorf("settings page lacks %s", k)
+		}
+	}
+	form := func(on bool) map[string]any {
+		return map[string]any{"slot_step_min": "15", "no_show_grace_min": "10", "late_cancel_hours": "0", "overrun_min": "5",
+			"allow_double_booking": false, "checkout_handoff": on, "retention_days": "90", "shop_zone": "Europe/London", "currency": "GBP"}
+	}
+	wantNotice(t, act(t, h, admin.ViewSettings, admin.ActSaveSettings, form(true)), "info", "appointments.admin.saved")
+	if s, _ := repo.Settings(ctx); !s.CheckoutHandoff {
+		t.Fatal("not saved on")
+	}
+	if v := fieldValue(t, view(t, h, admin.ViewSettings, ""), admin.ActSaveSettings, "checkout_handoff"); v != true {
+		t.Fatalf("value after save %v", v)
+	}
+	wantNotice(t, act(t, h, admin.ViewSettings, admin.ActSaveSettings, form(false)), "info", "appointments.admin.saved")
+	if s, _ := repo.Settings(ctx); s.CheckoutHandoff {
+		t.Fatal("not saved off")
+	}
+	// a cashier cannot flip it
+	h.CanAdmin = func(op *admin.Operator) bool { return op != nil && op.Role == "manager" }
+	r, _ := h.HandleAction(ctx, admin.ActionRequest{View: admin.ViewSettings, Action: admin.ActSaveSettings, Operator: &admin.Operator{Role: "cashier"}, Form: form(true)})
+	wantNotice(t, *r.Document, "error", "appointments.admin.error.forbidden")
+	if s, _ := repo.Settings(ctx); s.CheckoutHandoff {
+		t.Fatal("a cashier switched the handoff on")
 	}
 }

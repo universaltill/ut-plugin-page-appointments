@@ -84,6 +84,12 @@ func (s *Store) Policy() (engine.Policy, error) {
 	return set.Policy, err
 }
 
+// Handoff reports the checkout_handoff setting (ut-docs#7115, default off).
+func (s *Store) Handoff() (bool, error) {
+	set, err := s.Repo.Settings(s.ctx())
+	return set.CheckoutHandoff, err
+}
+
 // Staff returns every resource with its hours and time off. No resource is
 // provider-mastered yet: provider calendars are not built (ADR-0221).
 func (s *Store) Staff() ([]calendar.Staff, error) {

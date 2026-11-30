@@ -45,7 +45,13 @@ for e in m.get("entries", []):
     if e.get("label") not in en: errs.append(f"entry {e.get('key')}: label {e.get('label')!r} is not a key of locales/en.json")
     if e.get("type") == "page" and not str(e.get("route", "")).startswith("/plugin/"): errs.append(f"page {e.get('key')}: route must start with /plugin/")
 hooks = {h.get("event") for h in m.get("hooks", [])}
-if not {"ui.view.ask", "ui.action.ask"} <= hooks: errs.append("hooks must include ui.view.ask and ui.action.ask")
+if not {"ui.view.ask", "ui.action.ask", "sale.completed"} <= hooks: errs.append("hooks must include ui.view.ask, ui.action.ask and sale.completed (checkout handoff, ut-docs#7115)")
+page_views = {e.get("view") for e in m.get("entries", []) if e.get("type") == "page"}
+for e in m.get("entries", []):
+    if e.get("type") == "button" and e.get("opens_view") not in page_views:
+        errs.append(f"button {e.get('key')}: opens_view {e.get('opens_view')!r} is not the view of a page entry")
+btn = [e for e in m.get("entries", []) if e.get("key") == "open-today"]
+if not btn or btn[0].get("opens_view") != "appointments.till": errs.append("the overlay button must open appointments.till (suggestions are valid only in the overlay)")
 files = sorted(f for f in os.listdir("src/store/migrations") if f.endswith(".sql"))
 for i, f in enumerate(files, 1):
     if not f.startswith("%04d_" % i): errs.append(f"migrations must be numbered 1..N: {f}")

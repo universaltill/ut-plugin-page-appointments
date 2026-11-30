@@ -83,6 +83,9 @@ type Store interface {
 	Staff() ([]Staff, error)
 	Services() ([]ServiceInfo, error)
 	Policy() (engine.Policy, error)
+	// Handoff reports the plugin setting checkout_handoff (default off): when
+	// off the overlay offers no "Take to till" suggestions (ut-docs#7115).
+	Handoff() (bool, error)
 	Bookings(from, to time.Time) ([]Booking, error)
 	Booking(id string) (Booking, bool, error)
 	Queue() ([]Queued, error)

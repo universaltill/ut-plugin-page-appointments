@@ -175,3 +175,18 @@ func TestServiceGoneFromCatalogueIsNotBookable(t *testing.T) {
 		t.Fatalf("services %+v %v", svcs, err)
 	}
 }
+
+func TestHandoffSettingReachesTheCalendar(t *testing.T) {
+	r := newRig(t)
+	if on, err := r.st.Handoff(); err != nil || on {
+		t.Fatalf("default %v %v", on, err)
+	}
+	s, _ := r.repo.Settings(context.Background())
+	s.CheckoutHandoff = true
+	if err := r.repo.SaveSettings(context.Background(), s); err != nil {
+		t.Fatal(err)
+	}
+	if on, err := r.st.Handoff(); err != nil || !on {
+		t.Fatalf("after save %v %v", on, err)
+	}
+}

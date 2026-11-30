@@ -14,15 +14,27 @@ writer). Manifest contract: ut-docs `reference/plugin-manifest.md`.
   Wired in `src/app/snapshot.go` (publish on change and on the 15-minute tick) and `src/calendar/replica.go` (read-only replica page).
 - `src/store` — repository over a small `DB` interface, migrations
   (`src/store/migrations`, copied to `db/migrations` in the artifact), purge,
-  queue, completion outbox. `src/store/memdb` is the test double.
+  queue, completion outbox, settings (incl. the dark `checkout_handoff`
+  switch). `src/store/memdb` is the test double.
 - `src/calendar`, `src/admin`, `src/checkout`, `src/logbook` — views and rules
   (pure over interfaces). `src/adapter` implements `calendar.Store` and
   `checkout.Store` on the repository (crash-safe write order: the host has no
   transaction).
 - `src/hostdb` (db_exec/db_query), `src/hostview` (view_query) — the only
   code that calls host functions, through the Go guest SDK. `src/app` routes
-  events (`ui.view.ask`, `ui.action.ask`, the schedule tick); it has no build
+  events (`ui.view.ask`, `ui.action.ask`, `sale.completed`, the schedule
+  tick); it has no build
   tag, so the whole plugin runs natively in tests on the SDK's fake host.
+- Checkout handoff (ut-docs#7115): the overlay view `appointments.till`
+  (`src/calendar/overlay.go`, the only place that draws core `suggestions`;
+  `appointments.today` never does) and the `sale.completed` route
+  (`app.onSaleCompleted` -> `checkout.Processor.HandleSaleCompleted`, only lines
+  whose `ref_plugin` is this plugin). Both read the setting `checkout_handoff`
+  (default off). The `sale.completed` JSON tags are pinned to core's
+  `SaleCompletedEvent` by `checkout_test.go` and the real-host test. Only
+  `sale_type` `sale` completes a visit (fail closed). The page entry `till`
+  is a menu tile even with the switch off: never enable the switch or publish
+  before ut-docs#7487 (overlay-only page entry in core).
 - `src/main.go` — WASI command (`//go:build wasip1`); only plugs the real host
   functions into `app`. Imports `time/tzdata` (a wasip1 guest has no zoneinfo).
 

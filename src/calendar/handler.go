@@ -32,7 +32,7 @@ func (d Deps) Handle(a Ask) (Answer, error) {
 
 // view draws the page a GET asks for.
 func (e *env) view(a Ask) (*Document, error) {
-	if a.View == ViewToday {
+	if a.View == ViewToday || a.View == ViewTill {
 		return e.todayDocument()
 	}
 	d := e.today()
@@ -45,7 +45,7 @@ func (e *env) view(a Ask) (*Document, error) {
 // act dispatches a posted action. A redirect is only ever the plugin's own
 // calendar route.
 func (e *env) act(a Ask) (*Document, string, error) {
-	overlay := a.View == ViewToday
+	overlay := a.View == ViewToday || a.View == ViewTill
 	back := func(lead ...Component) (*Document, string, error) {
 		if overlay {
 			doc, err := e.todayDocument(lead...)

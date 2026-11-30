@@ -3,6 +3,7 @@ package calendar
 import (
 	"errors"
 
+	"github.com/universaltill/ut-plugin-page-appointments/src/checkout"
 	"github.com/universaltill/ut-plugin-page-appointments/src/engine"
 )
 
@@ -32,6 +33,11 @@ func (e *env) todayDocument(lead ...Component) (*Document, error) {
 	if err != nil {
 		return nil, err
 	}
+	take, err := e.takeToTill(up)
+	if err != nil {
+		return nil, err
+	}
+	doc.Components = append(doc.Components, take...)
 	if len(up) == 0 {
 		doc.Components = append(doc.Components, emptyState(Key("appt.cal.today_empty"), Key("appt.cal.today_empty_body")))
 	} else {
@@ -60,6 +66,76 @@ func (e *env) todayDocument(lead ...Component) (*Document, error) {
 	}
 	doc.Components = append(doc.Components, button("opencal", Key("appt.cal.open_calendar"), "secondary"))
 	return doc, nil
+}
+
+// Limits of the "Take to till" section (ux.md section 3): three visits, eight
+// services each, so the section stays on one screen of a 1024x600 till.
+const (
+	tillVisits   = 3
+	tillServices = 8
+)
+
+// takeToTill is the "Take to till" section of the till overlay: for each
+// checked-in or in-service visit of this plugin, a heading (start time and
+// first name, the name the table below already shows) and one core
+// suggestions component with one add_to_basket per service, ref
+// "appt:<id>:<i>" from checkout.BuildLines. Only appointments.till draws it,
+// and only while the setting checkout_handoff is on; otherwise the overlay is
+// byte for byte the old one. up is the day's actionable bookings, sorted.
+func (e *env) takeToTill(up []Booking) ([]Component, error) {
+	if e.viewName != ViewTill || len(up) == 0 {
+		return nil, nil
+	}
+	on, err := e.deps.Store.Handoff()
+	if err != nil || !on {
+		return nil, err
+	}
+	var out []Component
+	more, buttons := 0, 0
+	for _, b := range up {
+		lines, err := checkout.BuildLines(b.Appointment)
+		if errors.Is(err, checkout.ErrNotCheckoutState) || errors.Is(err, checkout.ErrNotOwn) {
+			continue
+		}
+		if len(out) >= tillVisits*2 { // heading + body per visit
+			more++
+			continue
+		}
+		heading := e.t.lit("appt.cal.till_heading_noname", e.hm(b.Start))
+		if b.FirstName != "" {
+			heading = e.t.lit("appt.cal.till_heading", e.hm(b.Start), b.FirstName)
+		}
+		out = append(out, para(heading))
+		switch {
+		case err != nil:
+			out = append(out, para(Key("appt.cal.till_no_lines")))
+		case len(lines) > tillServices:
+			out = append(out, para(Key("appt.cal.till_too_many")))
+		default:
+			items := make([]Component, len(lines))
+			for i, l := range lines {
+				name := b.Lines[i].Name
+				if name == "" {
+					name = l.SKU
+				}
+				items[i] = suggestionItem(name, e.hm(b.Start), l.SKU, l.Qty, l.Ref)
+			}
+			out = append(out, suggestions(items...))
+			buttons++
+		}
+	}
+	switch {
+	case len(out) == 0:
+		out = append(out, para(Key("appt.cal.till_hint")))
+	default:
+		if buttons > 0 {
+			out = append(out, notice("info", Key("appt.cal.till_notice")))
+		}
+		if more > 0 {
+			out = append(out, para(e.t.lit("appt.cal.till_more", more)))
+		}
+	}
+	return out, nil
 }
 
 // quickCheckIn checks a client in from the overlay, one tap, no confirmation:
