@@ -148,7 +148,7 @@
   "appt.cal.err.name_invalid": "First name only: no digits, no @, no phone or email.",
   "appt.cal.err.name_required": "Enter a first name.",
   "appt.cal.err.name_too_long": "The name is too long (40 characters at most).",
-  "appt.cal.err.receipts_denied": "This sign-in cannot look up receipts. Ask a manager to complete this visit.",
+  "appt.cal.err.receipts_denied": "Receipts can't be looked up: this plugin's access to sales is off. A manager can grant view:sales under Plugins, Appointments, Settings, Permissions.",
   "appt.cal.err.no_receipt": "Pick a receipt first.",
   "appt.cal.err.no_services": "Pick a service.",
   "appt.cal.err.no_show_too_early": "A no-show can only be set after the grace period.",

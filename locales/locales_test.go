@@ -58,3 +58,20 @@ func TestEveryBundleKeepsEnglishVerbs(t *testing.T) {
 		t.Errorf("verbs differ from English: %s", strings.Join(bad, ", "))
 	}
 }
+
+// #7267: the denial notice names the plugin's own sales access (consent), not
+// the operator's role, and says who can fix it.
+func TestReceiptsDeniedNamesPluginConsent_7267(t *testing.T) {
+	got := Lookup("en", "appt.cal.err.receipts_denied")
+	// The fix path is the till's real one: Plugins, the plugin's Settings
+	// page, its Permissions section, grant view:sales (plugin_management,
+	// manager/admin only).
+	for _, want := range []string{"plugin's access to sales is off", "A manager can grant view:sales", "Settings, Permissions"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("receipts_denied = %q, want it to contain %q", got, want)
+		}
+	}
+	if strings.Contains(got, "sign-in") {
+		t.Fatalf("receipts_denied still blames the sign-in: %q", got)
+	}
+}

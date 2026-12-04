@@ -3,6 +3,7 @@ package adapter_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/universaltill/ut-plugin-page-appointments/src/checkout"
 	"github.com/universaltill/ut-plugin-page-appointments/src/engine"
 	"github.com/universaltill/ut-plugin-page-appointments/src/money"
+	"github.com/universaltill/ut-plugin-page-appointments/src/store"
 )
 
 type pub struct {
@@ -155,16 +157,104 @@ type deniedRecs struct{ recs }
 
 func (deniedRecs) Recent() ([]calendar.Receipt, error) { return nil, calendar.ErrReceiptsDenied }
 
-// #7267: a role without view:sales gets a plain notice in the picker, not an
-// error page, and the visit stays in service.
+// #7267: with the plugin's view:sales consent off, every role (manager and
+// cashier alike) gets a plain notice in the picker, not an error page, and
+// the visit stays in service.
 func TestReceiptPickerDeniedShowsNotice(t *testing.T) {
-	r, desk, _, _ := deskRig(t)
-	desk.Source = deniedRecs{}
+	for _, c := range []struct {
+		name string
+		op   *calendar.Operator
+	}{{"manager", mgr}, {"cashier", cashierOp}} {
+		r, desk, _, _ := deskRig(t)
+		desk.Source = deniedRecs{}
+		b := startVisit(r)
+		if d := r.doc(r.ask("receipt_"+tok(b.ID), c.op, nil)); !strings.Contains(d, "receipts_denied") {
+			t.Fatalf("%s: no denied notice: %s", c.name, d)
+		}
+		if g, _ := r.repo.Get(context.Background(), b.ID); g.State != engine.InService {
+			t.Fatalf("%s: state %s", c.name, g.State)
+		}
+	}
+}
+
+var cashierOp = &calendar.Operator{UserID: "u-cash", Role: "cashier", Permissions: []string{"sale"}}
+
+// startVisit books, checks in and starts a visit as a manager.
+func startVisit(r *rig) store.Booking {
 	b := r.bookAt(10, "Ana")
 	r.clk.t = time.Date(2026, 1, 14, 10, 0, 0, 0, time.UTC)
 	r.ask("do_checkin_"+tok(b.ID), mgr, nil)
 	r.ask("do_start_"+tok(b.ID), mgr, nil)
-	if d := r.doc(r.ask("receipt_"+tok(b.ID), mgr, nil)); !strings.Contains(d, "receipts_denied") {
-		t.Fatalf("no denied notice: %s", d)
+	return b
+}
+
+// #7267: a cashier completes a visit from the receipt picker; the stored
+// sale_ref is the picked sale and the actor is the cashier.
+func TestCashierCompletesWithReceipt_7267(t *testing.T) {
+	r, _, _, _ := deskRig(t)
+	b := startVisit(r)
+	if d := r.doc(r.ask("receipt_"+tok(b.ID), cashierOp, nil)); !strings.Contains(d, `"value":"sale-9"`) || !strings.Contains(d, "0009") {
+		t.Fatalf("cashier picker lists %s", d)
+	}
+	r.ask("finish_"+tok(b.ID), cashierOp, map[string]any{"receipt": "sale-9"})
+	g, _ := r.repo.Get(context.Background(), b.ID)
+	if g.State != engine.Completed || g.SaleRef != "sale-9" {
+		t.Fatalf("after finish: %s %q", g.State, g.SaleRef)
+	}
+	evs, _ := r.repo.Events(context.Background(), b.ID)
+	if last := evs[len(evs)-1]; last.ActorUserID != "u-cash" {
+		t.Fatalf("actor %q", last.ActorUserID)
+	}
+}
+
+// #7267: the cashier gets no looser rule: an unknown id, a return and an
+// empty form are refused and the visit stays in service.
+func TestCashierReceiptStillNeedsPaidSale_7267(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		form map[string]any
+		want string
+	}{
+		{"unknown", map[string]any{"receipt": "sale-unknown"}, "receipt_not_paid"},
+		{"return", map[string]any{"receipt": "sale-8"}, "receipt_not_paid"},
+		{"empty", map[string]any{}, "no_receipt"},
+	} {
+		r, _, p, _ := deskRig(t)
+		b := startVisit(r)
+		d := r.doc(r.ask("finish_"+tok(b.ID), cashierOp, c.form))
+		if !strings.Contains(d, c.want) {
+			t.Fatalf("%s: no %s notice: %s", c.name, c.want, d)
+		}
+		if g, _ := r.repo.Get(context.Background(), b.ID); g.State != engine.InService || g.SaleRef != "" || len(p.got) != 0 {
+			t.Fatalf("%s: state %s ref %q published %d", c.name, g.State, g.SaleRef, len(p.got))
+		}
+	}
+}
+
+type manyRecs struct{ recs }
+
+func (manyRecs) Recent() ([]calendar.Receipt, error) {
+	var out []calendar.Receipt
+	for i := 0; i < 40; i++ {
+		out = append(out, calendar.Receipt{ID: fmt.Sprintf("s%02d", i), No: fmt.Sprintf("%04d", i),
+			At: time.Date(2026, 1, 14, 10, 0, 0, 0, time.UTC), Total: money.FromMinor(100)})
+	}
+	return out, nil
+}
+
+// #7267: the cashier's picker is per-receipt rows, at most 30, and draws no
+// aggregate (no sum or count across receipts).
+func TestCashierPickerShowsNoAggregates_7267(t *testing.T) {
+	r, desk, _, _ := deskRig(t)
+	desk.Source = manyRecs{}
+	b := startVisit(r)
+	d := r.doc(r.ask("receipt_"+tok(b.ID), cashierOp, nil))
+	if n := strings.Count(d, `"value":"s`); n != 30 {
+		t.Fatalf("%d rows, want 30", n)
+	}
+	for _, bad := range []string{"sum", "count", "subtotal", "grand", "day_total"} {
+		if strings.Contains(strings.ToLower(d), bad) {
+			t.Fatalf("aggregate %q in picker: %s", bad, d)
+		}
 	}
 }
