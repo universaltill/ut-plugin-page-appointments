@@ -44,9 +44,10 @@ func init() {
 
 var errNoReceipt = errors.New("no_receipt")
 
-// ErrReceiptsDenied is the receipt lookup refused for this role (no view:sales,
-// for example a cashier). The picker says so instead of showing a host error
-// page (#7267).
+// ErrReceiptsDenied is the receipt lookup refused by the host because the
+// plugin's own view:sales consent or views_used is missing, for every role
+// (core does not role-gate a page plugin's view_query). The picker says so
+// instead of showing a host error page (#7267).
 var ErrReceiptsDenied = errors.New("receipts_denied")
 
 func (e *env) canErase(b Booking) bool {

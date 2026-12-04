@@ -135,8 +135,8 @@ func TestReceiptsBusyDayListsTheNewest(t *testing.T) {
 	}
 }
 
-// #7267: a role without view:sales (a cashier) gets the typed refusal, not a
-// host error page.
+// #7267: a host refusal (the plugin's view:sales consent is off, for every
+// role) gets the typed refusal, not a host error page.
 func TestReceiptsDeniedIsTyped(t *testing.T) {
 	fake(t, func(string, json.RawMessage) (json.RawMessage, error) { return nil, plugin.ErrDenied })
 	if _, err := (hostview.Receipts{}).Recent(); !errors.Is(err, calendar.ErrReceiptsDenied) {
@@ -144,5 +144,35 @@ func TestReceiptsDeniedIsTyped(t *testing.T) {
 	}
 	if _, err := (hostview.Receipts{}).Paid("s1"); !errors.Is(err, calendar.ErrReceiptsDenied) {
 		t.Fatalf("Paid: %v", err)
+	}
+}
+
+// #7267: every sales.receipts.v1 call asks for the current business day only.
+func TestReceiptsAlwaysAskForToday_7267(t *testing.T) {
+	calls := 0
+	fake(t, func(name string, args json.RawMessage) (json.RawMessage, error) {
+		calls++
+		var a map[string]int
+		if err := json.Unmarshal(args, &a); err != nil {
+			t.Fatal(err)
+		}
+		if d, ok := a["days_ago"]; !ok || d != 0 {
+			t.Fatalf("%s args %s: days_ago must be 0", name, args)
+		}
+		rows := []map[string]any{}
+		for i := a["offset"]; i < 250 && i < a["offset"]+a["limit"]; i++ {
+			rows = append(rows, map[string]any{"id": fmt.Sprintf("r%d", i), "receipt_no": fmt.Sprint(i), "sale_type": "sale",
+				"created_at": "2026-01-14T09:00:00Z", "total_minor": 100})
+		}
+		return json.Marshal(rows)
+	})
+	if _, err := (hostview.Receipts{}).Recent(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (hostview.Receipts{}).Paid("r249"); err != nil {
+		t.Fatal(err)
+	}
+	if calls == 0 {
+		t.Fatal("no view call")
 	}
 }
