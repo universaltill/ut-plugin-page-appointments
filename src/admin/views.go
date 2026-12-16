@@ -71,11 +71,22 @@ func resourceOptions(rs []store.ResourceRecord, withNew bool) []Option {
 	return out
 }
 
+// pack is the shop's label pack (the words for who serves); the default
+// pack when the settings cannot be read.
+func (h *Handler) pack(ctx context.Context) labels.Pack {
+	s, err := h.Repo.Settings(ctx)
+	if err != nil {
+		return labels.Get(labels.Default)
+	}
+	return labels.Get(s.LabelPack)
+}
+
 func (h *Handler) resourcesDoc(ctx context.Context, locale, selected string) (Document, error) {
 	rs, err := h.Repo.Resources(ctx)
 	if err != nil {
 		return Document{}, err
 	}
+	pack := h.pack(ctx)
 	cs := []Component{paragraph("appointments.admin.resources.intro")}
 	if len(rs) == 0 {
 		b := K("appointments.admin.resources.empty.body")
@@ -83,14 +94,14 @@ func (h *Handler) resourcesDoc(ctx context.Context, locale, selected string) (Do
 	} else {
 		rows := make([][]any, len(rs))
 		for i, r := range rs {
-			rows[i] = []any{r.DisplayName, cell(locale, "appointments.admin.resources.kind."+r.Kind), cell(locale, yesNo(r.Active, "appointments.admin.resources.status.active", "appointments.admin.resources.status.inactive")), r.LogbookStaffRef}
+			rows[i] = []any{r.DisplayName, cell(locale, kindKey(pack, r.Kind)), cell(locale, yesNo(r.Active, "appointments.admin.resources.status.active", "appointments.admin.resources.status.inactive")), r.LogbookStaffRef}
 		}
 		cs = append(cs, table([]Column{
 			{K("appointments.admin.resources.col.name"), "text"}, {K("appointments.admin.resources.col.kind"), "text"},
 			{K("appointments.admin.resources.col.status"), "text"}, {K("appointments.admin.resources.col.logbook"), "text"},
 		}, rows))
 	}
-	cur := store.ResourceRecord{Resource: engine.Resource{ID: newResource, Kind: "staff", Active: true}}
+	cur := store.ResourceRecord{Resource: engine.Resource{ID: newResource, Kind: engine.ResourcePractitioner, Active: true}}
 	for _, r := range rs {
 		if r.ID == selected {
 			cur = r
@@ -109,7 +120,7 @@ func (h *Handler) resourcesDoc(ctx context.Context, locale, selected string) (Do
 		form(ActSaveResource, "appointments.admin.save",
 			Field{Name: "resource", Label: K("appointments.admin.resources.field.resource"), Kind: "select", Options: resourceOptions(rs, true), Value: cur.ID},
 			Field{Name: "name", Label: K("appointments.admin.resources.field.name"), Kind: "text", Required: true, Value: cur.DisplayName},
-			Field{Name: "kind", Label: K("appointments.admin.resources.field.kind"), Kind: "select", Value: cur.Kind, Options: kindOptions()},
+			Field{Name: "kind", Label: K("appointments.admin.resources.field.kind"), Kind: "select", Value: cur.Kind, Options: kindOptions(pack, cur.Kind)},
 			Field{Name: "colour", Label: K("appointments.admin.resources.field.colour"), Kind: "text", Value: cur.Colour},
 			Field{Name: "status", Label: K("appointments.admin.resources.field.status"), Kind: "select", Value: status, Options: []Option{
 				{"active", K("appointments.admin.resources.status.active")}, {"inactive", K("appointments.admin.resources.status.inactive")}}},
@@ -136,7 +147,8 @@ func (h *Handler) servicesDoc(ctx context.Context, locale string) (Document, err
 		names[r.ID] = r.DisplayName
 	}
 	cs := []Component{paragraph("appointments.admin.services.intro")}
-	cs = append(cs, serviceWarnings(locale, svcs, rs)...)
+	pack := labels.Get(set.LabelPack)
+	cs = append(cs, serviceWarnings(locale, pack, svcs, rs)...)
 	if len(svcs) == 0 {
 		cs = append(cs, EmptyState{Type: "empty_state", Title: K("appointments.admin.services.empty.title")})
 	} else {
@@ -156,7 +168,7 @@ func (h *Handler) servicesDoc(ctx context.Context, locale string) (Document, err
 					price = Money(p, set.Currency)
 				}
 			}
-			rows[i] = []any{s.SKU, s.DurationMin, timingText(s), s.BufferMin, who, needsText(locale, s), cell(locale, yesNo(s.Active, "appointments.admin.resources.status.active", "appointments.admin.resources.status.inactive")), price}
+			rows[i] = []any{s.SKU, s.DurationMin, timingText(s), s.BufferMin, who, needsText(locale, pack, s), cell(locale, yesNo(s.Active, "appointments.admin.resources.status.active", "appointments.admin.resources.status.inactive")), price}
 		}
 		cs = append(cs, table([]Column{
 			{K("appointments.admin.services.col.sku"), "text"}, {K("appointments.admin.services.col.duration"), "number"},
@@ -172,7 +184,7 @@ func (h *Handler) servicesDoc(ctx context.Context, locale string) (Document, err
 		{Name: "buffer_min", Label: K("appointments.admin.services.field.buffer"), Kind: "number", Required: true, Value: "0"},
 		{Name: "processing_min", Label: K("appointments.admin.services.field.processing"), Kind: "number", Value: "0"},
 		{Name: "finish_min", Label: K("appointments.admin.services.field.finish"), Kind: "number", Value: "0"},
-		{Name: "needs", Label: K("appointments.admin.services.field.needs"), Kind: "select", Options: needOptions(), Value: ""},
+		{Name: "needs", Label: K("appointments.admin.services.field.needs"), Kind: "select", Options: needOptions(pack), Value: ""},
 		{Name: "active", Label: K("appointments.admin.services.field.active"), Kind: "toggle", Value: true},
 		{Name: "all_resources", Label: K("appointments.admin.services.field.all"), Kind: "toggle", Value: true},
 	}

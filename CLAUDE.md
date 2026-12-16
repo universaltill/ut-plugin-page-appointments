@@ -7,7 +7,9 @@ writer). Manifest contract: ut-docs `reference/plugin-manifest.md`.
 
 ## Layout
 - `src/engine` — pure scheduling core (availability, conflicts, state machine,
-  walk-in queue, deposit arithmetic). `src/money` — vendored copy of core's
+  walk-in queue incl. `EstimateVisit` for a whole v2 visit, deposit
+  arithmetic, `PublicAvailability`: the no-personal-data free/busy snapshot
+  for online booking, vectors in `testdata/public_availability_v1.json`). `src/money` — vendored copy of core's
   `internal/money` (source file and commit are named in its package comment).
 - `src/snapshot` — pure builder of the read-only `calendar` snapshot the main
   till publishes to replicas (ut-docs design 7207): closed key set, 60 KiB cap.

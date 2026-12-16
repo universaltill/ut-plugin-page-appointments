@@ -1,7 +1,7 @@
 {
   "id": "com.universaltill.page-appointments",
   "name": "Appointments",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Own appointment calendar for service shops: day calendar, walk-in queue with call-next and a queue board for a customer screen, check-in, completion with a paid receipt, a waiting list for freed times, visits that hold a room or a chair with processing gaps, protected times, and staff, rooms, services and hours setup. Bookings are kept in the plugin's own database on this till.",
   "author": "Universal Till",
   "website": "https://universaltill.com",

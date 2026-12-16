@@ -10,6 +10,7 @@ import (
 
 	"github.com/universaltill/ut-plugin-page-appointments/src/contract"
 	"github.com/universaltill/ut-plugin-page-appointments/src/engine"
+	"github.com/universaltill/ut-plugin-page-appointments/src/labels"
 	"github.com/universaltill/ut-plugin-page-appointments/src/store"
 )
 
@@ -23,18 +24,35 @@ var resourceKinds = []string{engine.ResourceStaff, engine.ResourcePractitioner, 
 // needKinds are what a service may need besides the person serving.
 var needKinds = []string{engine.ResourceRoom, engine.ResourceChair, engine.ResourceEquipment}
 
-func kindOptions() []Option {
-	out := make([]Option, len(resourceKinds))
-	for i, k := range resourceKinds {
-		out[i] = Option{Value: k, Label: K("appointments.admin.resources.kind." + k)}
+// kindKey is the locale key that names a resource kind: a person who serves
+// (practitioner) in the shop's label pack words (Barber, Stylist,
+// Practitioner...; hand test round 3), the older 0.4 kind "staff" as an
+// older-setup person, any other kind by its neutral name.
+func kindKey(pack labels.Pack, kind string) string {
+	if kind == engine.ResourcePractitioner {
+		return pack.Key(labels.Practitioner)
+	}
+	return "appointments.admin.resources.kind." + kind
+}
+
+// kindOptions lists the kinds a resource can have. The 0.4 kind "staff" is
+// offered only to a resource that already has it (new people are
+// practitioners; both serve the same way).
+func kindOptions(pack labels.Pack, current string) []Option {
+	var out []Option
+	for _, k := range resourceKinds {
+		if k == engine.ResourceStaff && current != k {
+			continue
+		}
+		out = append(out, Option{Value: k, Label: K(kindKey(pack, k))})
 	}
 	return out
 }
 
-func needOptions() []Option {
+func needOptions(pack labels.Pack) []Option {
 	out := []Option{{Value: "", Label: K("appointments.admin.services.needs.none")}}
 	for _, k := range needKinds {
-		out = append(out, Option{Value: k, Label: K("appointments.admin.resources.kind." + k)})
+		out = append(out, Option{Value: k, Label: K(kindKey(pack, k))})
 	}
 	return out
 }
@@ -112,11 +130,11 @@ func timingText(s engine.Service) string {
 	return strings.Join(parts, "+")
 }
 
-func needsText(locale string, s engine.Service) string {
+func needsText(locale string, pack labels.Pack, s engine.Service) string {
 	var out []string
 	for _, q := range s.Requires {
 		if q.Kind != engine.ResourcePractitioner && q.Kind != engine.ResourceStaff {
-			out = append(out, cell(locale, "appointments.admin.resources.kind."+q.Kind))
+			out = append(out, cell(locale, kindKey(pack, q.Kind)))
 		}
 	}
 	return strings.Join(out, ", ")
@@ -127,7 +145,7 @@ func needsText(locale string, s engine.Service) string {
 // no person (engine.LedByPerson; saving that shape is now refused), or one
 // that needs a kind no active resource has. Without this the booking form
 // only said "No free time".
-func serviceWarnings(locale string, svcs []engine.Service, rs []store.ResourceRecord) []Component {
+func serviceWarnings(locale string, pack labels.Pack, svcs []engine.Service, rs []store.ResourceRecord) []Component {
 	var out []Component
 	for _, s := range svcs {
 		if !s.Active {
@@ -147,7 +165,7 @@ func serviceWarnings(locale string, svcs []engine.Service, rs []store.ResourceRe
 			if !found {
 				out = append(out, Notice{Type: "notice", Level: "warn",
 					Text: L(fmt.Sprintf(cell(locale, "appointments.admin.services.warn_no_kind"), s.SKU,
-						cell(locale, "appointments.admin.resources.kind."+q.Kind)))})
+						cell(locale, kindKey(pack, q.Kind))))})
 			}
 		}
 	}

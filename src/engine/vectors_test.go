@@ -14,8 +14,11 @@ import (
 // another runner (the cloud, once the engine is its own module) can replay
 // them. Regenerate after an intended change with:
 //
-//	go test ./src/engine -run TestVectors -update
-var update = flag.Bool("update", false, "rewrite testdata/vectors_v2.json")
+//	go test ./src/engine -run 'TestVectors|TestPublicVectors' -update
+//
+// (the flag also rewrites testdata/public_availability_v1.json, the public
+// availability vectors of public_test.go).
+var update = flag.Bool("update", false, "rewrite the files under testdata/")
 
 const vectorFile = "testdata/vectors_v2.json"
 

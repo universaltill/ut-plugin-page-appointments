@@ -64,7 +64,9 @@ published until ADR-0221 is accepted and the owner enables publishing.
   (day view, booking page, New booking, queue, waiting list, till overlay,
   board) draws who serves, who is served, the service and the arrival states
   from the pack; a guard test keeps "Staff" / "Client" out of the calendar's
-  own text. The replica page has no settings and uses neutral words.
+  own text. The setup pages name a person who serves in the pack's words
+  too (Barber, Stylist, Practitioner), and the replica page uses the main
+  till's pack, carried in its snapshot (`pack`).
 - Engine v2 (ut-docs#8341, #8342; `src/engine`, stored by migration 0005): service
   segments (active / processing / buffer; the catalogue item duration #8298
   as the default), several resources per visit (practitioner, room, chair,
@@ -101,6 +103,17 @@ published until ADR-0221 is accepted and the owner enables publishing.
   room. A shop with no person at all keeps its chairs as who (0.4 shops).
   Seating a walk-in for a service that needs a room holds a free room, or
   says it is taken. The board shows "from 09:00" for a wait over an hour.
+- Hand test round 3: the queue estimate places an engine-v2 walk-in as a
+  whole visit (`engine.EstimateVisit`), so it waits for the room ("11:00 Ana
+  · Room 1"), and a time on another day names the day ("from Thu 09:00").
+  Seating a walk-in into a kept (protected) time asks for a recorded reason,
+  as a booking does. Migration 0006 refuses the place-only service shape in
+  the database too (rows stored before it are left as they are and flagged).
+- Online booking readiness: `engine.PublicAvailability` builds the read-only
+  free/busy snapshot the cloud booking host will need (free starts per
+  service and day for the online channel, merged busy time per resource, no
+  names, no ids, no reasons; deterministic JSON). Shared vectors:
+  `src/engine/testdata/public_availability_v1.json`. Nothing sends it yet.
 - `src/contract`: the appointment-v2 wire shapes, v1/v2 negotiation and
   downgrade, neutral kinds, extension fields (health-level fields refused).
 - Not yet: provider calendars, deposits, reminders, phone requests from a

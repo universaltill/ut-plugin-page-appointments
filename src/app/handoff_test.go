@@ -233,7 +233,7 @@ func TestManifestCarriesTheHandoffSeam(t *testing.T) {
 	if err := json.Unmarshal(b, &m); err != nil {
 		t.Fatal(err)
 	}
-	if m.Version != "0.6.0" { // 0.6.0: migration 0005 engine v2 (ut-docs#8341, #8342)
+	if m.Version != "0.6.1" { // 0.6.1: migration 0006 service needs a person (hand test round 3)
 		t.Errorf("version %s", m.Version)
 	}
 	want := map[string]string{"ui.view.ask": "view", "ui.action.ask": "view", "sale.completed": "sale.completed"}

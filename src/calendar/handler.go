@@ -95,7 +95,10 @@ func (e *env) act(a Ask) (*Document, string, error) {
 		doc, err := e.queueAdd(a)
 		return doc, "", err
 	case strings.HasPrefix(name, "seat_"):
-		doc, err := e.queueSeat(strings.TrimPrefix(name, "seat_"))
+		doc, err := e.queueSeat(strings.TrimPrefix(name, "seat_"), "", false)
+		return doc, "", err
+	case strings.HasPrefix(name, "seatwhy_"):
+		doc, err := e.queueSeat(strings.TrimPrefix(name, "seatwhy_"), formStr(a.Form, "protected_reason"), true)
 		return doc, "", err
 	case name == "call_next", strings.HasPrefix(name, "call_"), strings.HasPrefix(name, "recall_"), strings.HasPrefix(name, "skip_"):
 		doc, err := e.queueCall(name)

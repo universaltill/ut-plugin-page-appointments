@@ -172,9 +172,53 @@ func TestGuard_CalendarScreensUsePackWords(t *testing.T) {
 		if m := retired.FindString(string(b)); m != "" {
 			t.Errorf("%s uses %s: draw the label pack's word (env.word)", f, m)
 		}
-		// only the replica (no pack: it has no settings) may name the Name column key
-		if !strings.HasSuffix(f, "replica.go") && strings.Contains(string(b), `"appt.cal.col_client"`) {
+		// the replica too draws the pack carried in its snapshot (round 3)
+		if strings.Contains(string(b), `"appt.cal.col_client"`) || strings.Contains(string(b), `"appt.cal.walkin_client"`) {
 			t.Errorf("%s uses appt.cal.col_client: draw labels.Person", f)
+		}
+	}
+}
+
+// Hand test round 3 (2026-12-16): the setup pages (appointments.admin.*),
+// the menu labels and the uninstall text take who serves from the label pack
+// too (kindKey in src/admin), so their own English never says Staff or
+// Client. Left out: the pack names and the pack help (they name example
+// words on purpose) and the conflict-override hint, whose text is binding
+// (appointment-v1 section 1, store.OverrideReasonHint).
+func TestGuard_AdminTextHasNoStaffOrClientWords(t *testing.T) {
+	bad := regexp.MustCompile(`(?i)\b(staff|client|clients|barbers?|stylists?|patients?)\b`)
+	skip := map[string]bool{
+		"appointments.admin.settings.display_help": true,
+		"appointments.override.reason_hint":        true,
+	}
+	for k, v := range locales.Bundles()["en"] {
+		if !strings.HasPrefix(k, "appointments.") || strings.HasPrefix(k, "appointments.label.") || skip[k] {
+			continue
+		}
+		if m := bad.FindString(v); m != "" {
+			t.Errorf("%s = %q says %q: use the label pack's word or neutral wording", k, v, m)
+		}
+	}
+}
+
+// The admin source names a resource kind only through kindKey (src/admin/v2.go),
+// so a person who serves is always the pack's word.
+func TestGuard_AdminKindsThroughThePack(t *testing.T) {
+	files, err := filepath.Glob("../admin/*.go")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no admin sources: %v", err)
+	}
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := strings.Count(string(b), `"appointments.admin.resources.kind."`)
+		if want := map[bool]int{true: 1, false: 0}[strings.HasSuffix(f, "v2.go")]; n != want {
+			t.Errorf("%s builds %d kind keys by hand, want %d (use kindKey)", f, n, want)
 		}
 	}
 }

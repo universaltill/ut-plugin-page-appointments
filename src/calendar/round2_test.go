@@ -202,7 +202,8 @@ func TestQueue_SeatHoldsTheRoom(t *testing.T) {
 }
 
 // Both rooms taken: the walk-in is not seated (the person alone being free is
-// not enough) and the operator is told why; nothing is written.
+// not enough) and the operator is told why; nothing is written. Since round 3
+// the estimate itself waits for the room, so the seat says when it can be.
 func TestQueue_SeatRefusedWhenNoRoomFree(t *testing.T) {
 	r := v2Fake(t)
 	f := r.fakeStore
@@ -217,7 +218,7 @@ func TestQueue_SeatRefusedWhenNoRoomFree(t *testing.T) {
 	run(t, d, ask("queue_add", now, cashier, map[string]any{"first_name": "Sam", "service": "tint", "staff": "any"}))
 	seat := actionWithPrefix(t, run(t, d, ask("", now, cashier, nil)).Document, "seat_")
 	ans := run(t, d, ask(seat, now, cashier, nil))
-	has(t, ans.Document, "also needs a room, chair or equipment that is taken right now")
+	has(t, ans.Document, "The earliest is 11:00 with Ana · Room 1.")
 	if len(f.queue) != 1 || len(f.rows) != 1 {
 		t.Fatalf("seated without a room: queue %d rows %d", len(f.queue), len(f.rows))
 	}

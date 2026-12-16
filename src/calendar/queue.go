@@ -69,9 +69,21 @@ func (e *env) orderedQueue() ([]Queued, error) {
 	return out, nil
 }
 
+// queueEst is a walk-in's estimate; Holds is the whole visit of an
+// engine-v2 service (the lead person first, then its room, chair or
+// equipment), empty for a 0.4 service (the person alone).
+type queueEst struct {
+	engine.Estimate
+	Holds []engine.Hold
+}
+
 // estimates returns, per queued walk-in in order, its nearest free start
-// given everyone ahead of it is placed first.
-func (e *env) estimates(q []Queued) ([]engine.Estimate, error) {
+// given everyone ahead of it is placed first. An engine-v2 service is placed
+// as a whole visit (engine.EstimateVisit, hand test round 3): it waits for
+// the room it needs, never "now with Alex" while the room is busy. Each
+// walk-in ahead is placed as an appointment, so the next one sees its person
+// and its room taken.
+func (e *env) estimates(q []Queued) ([]queueEst, error) {
 	if len(q) == 0 {
 		return nil, nil
 	}
@@ -83,14 +95,82 @@ func (e *env) estimates(q []Queued) ([]engine.Estimate, error) {
 	}
 	existing := engineAppts(bs)
 	res := e.resources()
-	out := make([]engine.Estimate, len(q))
-	var ahead []engine.Walkin
+	out := make([]queueEst, len(q))
 	for i, w := range q {
 		wk := e.scoped(w)
-		out[i] = engine.EstimateNearestFree(e.loc, res, existing, ahead, wk, e.policy, e.now)
-		ahead = append(ahead, wk)
+		all := append(append([]engine.Appointment(nil), existing...), placedAhead(q[:i], out[:i])...)
+		if svc, ok := e.serviceBySKU(w.ServiceSKU); ok && isV2(svc.Service) {
+			out[i] = e.visitEstimate(wk, svc, all)
+			continue
+		}
+		out[i] = queueEst{Estimate: engine.EstimateNearestFree(e.loc, res, all, nil, wk, e.policy, e.now)}
 	}
 	return out, nil
+}
+
+// placedAhead turns the estimates of the walk-ins ahead into appointments
+// that hold what each would take (the person, plus the visit's places).
+func placedAhead(q []Queued, ests []queueEst) []engine.Appointment {
+	var out []engine.Appointment
+	for i, est := range ests {
+		if !est.OK {
+			continue
+		}
+		w := q[i]
+		a := engine.Appointment{ID: "queue:" + w.ID, State: engine.Booked, ResourceID: est.ResourceID,
+			Start: est.Start, End: est.Start.Add(time.Duration(w.DurationMin) * time.Minute), BufferMin: w.BufferMin}
+		if len(est.Holds) > 0 {
+			a.Holds = est.Holds
+			a.End = est.Start
+			for _, h := range est.Holds {
+				if h.Segment != engine.SegmentBuffer && h.End.After(a.End) {
+					a.End = h.End
+				}
+			}
+			a.BufferMin = 0
+		}
+		out = append(out, a)
+	}
+	return out
+}
+
+// visitEstimate places an engine-v2 walk-in as a whole visit: the people who
+// may serve it (the walk-in's own choice or the service's list) and every
+// bookable room, chair or piece of equipment. A service no person can lead
+// has no estimate (the seat refuses it with the reason).
+func (e *env) visitEstimate(wk engine.Walkin, svc ServiceInfo, existing []engine.Appointment) queueEst {
+	if !engine.LedByPerson(svc.Service) {
+		return queueEst{}
+	}
+	var rs []engine.Resource
+	people := map[string]bool{}
+	for _, r := range e.resources() {
+		if len(wk.ResourceIDs) == 0 || contains(wk.ResourceIDs, r.ID) {
+			rs = append(rs, r)
+			people[r.ID] = true
+		}
+	}
+	for _, o := range e.bookableStaff() {
+		if !people[o.ID] && !engine.IsPerson(o.Kind) {
+			rs = append(rs, o.Resource)
+		}
+	}
+	req, _ := e.request(svc)
+	req.Services[0].All, req.Services[0].ResourceIDs = true, nil // the people are chosen above
+	v, ok, err := engine.EstimateVisit(e.loc, rs, req, existing, e.policy, e.now)
+	if err != nil || !ok {
+		return queueEst{}
+	}
+	return queueEst{Estimate: engine.Estimate{OK: true, ResourceID: v.Holds[0].ResourceID, Start: v.Start}, Holds: v.Holds}
+}
+
+func contains(xs []string, x string) bool {
+	for _, v := range xs {
+		if v == x {
+			return true
+		}
+	}
+	return false
 }
 
 func (e *env) queueName(w Queued) string {
@@ -100,11 +180,38 @@ func (e *env) queueName(w Queued) string {
 	return w.FirstName
 }
 
-func (e *env) estimateText(est engine.Estimate) string {
+func (e *env) estimateText(est queueEst) string {
 	if !est.OK {
 		return e.t.s("appt.cal.q_no_chair")
 	}
-	return e.hm(est.Start) + " " + e.staffName(est.ResourceID)
+	return e.whenText(est.Start) + " " + e.estNames(est)
+}
+
+// estNames is who serves, then the visit's places: "Ana · Room 1".
+func (e *env) estNames(est queueEst) string {
+	names := e.staffName(est.ResourceID)
+	seen := map[string]bool{est.ResourceID: true}
+	for _, h := range est.Holds {
+		if !seen[h.ResourceID] {
+			seen[h.ResourceID] = true
+			names += " · " + e.staffName(h.ResourceID)
+		}
+	}
+	return names
+}
+
+// whenText is a clock time, with the day when it is not today (round 3: a
+// wait past closing read "from 09:00" with no day): "Thu 09:00", or the
+// full date from six days on (the weekday would repeat).
+func (e *env) whenText(t time.Time) string {
+	d := e.date(t)
+	switch {
+	case d == e.today():
+		return e.hm(t)
+	case !before(addDays(e.today(), 5), d):
+		return e.weekday(d) + " " + e.hm(t)
+	}
+	return e.dateLabel(d) + " " + e.hm(t)
 }
 
 // maxQueueButtons caps the seat and drop buttons (two per entry) so a long
@@ -274,8 +381,11 @@ func (e *env) queueDrop(tk string) (*Document, error) {
 
 // queueSeat turns a queued walk-in into a checked-in own walk-in on the chair
 // the estimate named, but only when that chair is free right now: seating
-// never double-books and never needs an override.
-func (e *env) queueSeat(tk string) (*Document, error) {
+// never double-books and never needs an override. A seat that runs into a
+// kept (protected) time needs a recorded reason, as a booking does (owner
+// rule, hand test round 3): the first tap asks for it (seatReason), the
+// reason form posts seatwhy_ with withReason set.
+func (e *env) queueSeat(tk, reason string, withReason bool) (*Document, error) {
 	q, err := e.orderedQueue()
 	if err != nil {
 		return nil, err
@@ -293,7 +403,7 @@ func (e *env) queueSeat(tk string) (*Document, error) {
 			return e.dayDocument(e.today(), notice("warn", Key("appt.cal.q_no_chair")))
 		}
 		if est.Start.After(ceilMinute(e.now)) {
-			return e.dayDocument(e.today(), notice("warn", e.t.lit("appt.cal.q_not_yet", e.hm(est.Start), e.staffName(est.ResourceID))))
+			return e.dayDocument(e.today(), notice("warn", e.t.lit("appt.cal.q_not_yet", e.whenText(est.Start), e.estNames(est))))
 		}
 		svc, _ := e.serviceBySKU(w.ServiceSKU)
 		draft := engine.Appointment{
@@ -331,8 +441,25 @@ func (e *env) queueSeat(tk string) (*Document, error) {
 		if _, err := engine.CheckConflict(walk, engineAppts(others), e.policy, nil, clockAt{e.now}, e.deps.IDs); err != nil {
 			return e.dayDocument(e.today(), e.errNotice(err))
 		}
+		rules, err := e.slotRules(e.date(est.Start), "")
+		if err != nil {
+			return nil, err
+		}
+		var pov *engine.Override
+		if withReason {
+			pov = &engine.Override{Reason: strings.TrimSpace(reason), ActorUserID: e.op.ActorID()}
+		}
+		pevs, err := engine.CheckSlotRules(walk, rules, e.now, pov, clockAt{e.now}, e.deps.IDs)
+		switch {
+		case errors.Is(err, engine.ErrProtectedSlot), errors.Is(err, engine.ErrReasonRequired):
+			return e.seatReason(w, walk, rules), nil
+		case errors.Is(err, engine.ErrInvalid) && e.op.ActorID() == "":
+			return e.dayDocument(e.today(), e.errNotice(errActorRequired))
+		case err != nil:
+			return e.dayDocument(e.today(), e.errNotice(err))
+		}
 		b := Booking{Appointment: walk, FirstName: w.FirstName}
-		if err := e.deps.Store.Commit(Change{Insert: &b, Events: []engine.Event{ev}, Dequeue: w.ID}); err != nil {
+		if err := e.deps.Store.Commit(Change{Insert: &b, Events: append(pevs, ev), Dequeue: w.ID}); err != nil {
 			if errors.Is(err, engine.ErrConflict) { // another event took the chair since the check
 				return e.dayDocument(e.today(), e.errNotice(errSlotTaken))
 			}
@@ -343,12 +470,28 @@ func (e *env) queueSeat(tk string) (*Document, error) {
 	return e.dayDocument(e.today(), e.errNotice(errGone))
 }
 
+// seatReason asks for the reason to seat a walk-in into a kept time: which
+// type the time is kept for, the neutral no-personal-details hint in the
+// shop's label pack words, and the reason form (recorded with the actor as a
+// conflict_override event naming the block, as a booking's reason is).
+func (e *env) seatReason(w Queued, walk engine.Appointment, rules engine.SlotRules) *Document {
+	typ, _ := e.lockedType(rules, walk)
+	tk := token(w.ID)
+	return &Document{Version: 1, Title: Key("appt.cal.title"), Components: []Component{
+		notice("warn", e.t.lit("appt.cal.q_kept_need_reason", e.typeLabel(typ))),
+		para(e.t.lit("appt.cal.q_kept_hint", e.wordS(labels.Person))),
+		form("seatwhy_"+tk, e.t.lit("appt.cal.q_seat", e.queueName(w)),
+			field("protected_reason", Key("appt.cal.protected_reason"), "text", true, nil, nil)),
+		button("day_"+compactDate(e.today()), Key("appt.cal.back"), "secondary"),
+	}}
+}
+
 // seatPlan places an engine-v2 walk-in at the estimated start with the
 // estimated person and the first free room, chair or equipment it needs
 // (engine.VisitAt): the draft gets the holds, the timing snapshot on its
 // line and the visit's end. names is "Ana · Room 2" for the notice. ok false:
 // what the service also needs is taken now.
-func (e *env) seatPlan(est engine.Estimate, svc ServiceInfo, draft *engine.Appointment) (engine.Appointment, string, bool, error) {
+func (e *env) seatPlan(est queueEst, svc ServiceInfo, draft *engine.Appointment) (engine.Appointment, string, bool, error) {
 	if !engine.LedByPerson(svc.Service) {
 		return engine.Appointment{}, "", false, errServiceNoPerson
 	}
@@ -364,9 +507,29 @@ func (e *env) seatPlan(est engine.Estimate, svc ServiceInfo, draft *engine.Appoi
 	}
 	// only the estimated person leads
 	req.Services[0].All, req.Services[0].ResourceIDs = true, nil
-	v, ok, err := engine.VisitAt(e.loc, e.date(est.Start), rs, req, engineAppts(bs), est.Start)
-	if err != nil || !ok || v.Holds[0].ResourceID != est.ResourceID {
-		return engine.Appointment{}, "", false, err
+	// The places the estimate counted on come first (review M1, round 3):
+	// the walk-ins behind were estimated around them. Only when one of
+	// them is taken now does the seat fall back to the first free place.
+	var v engine.VisitSlot
+	ok = false
+	if len(est.Holds) > 0 {
+		var mine []engine.Resource
+		for _, r := range rs {
+			if engine.HoldsResource(engine.Appointment{Holds: est.Holds}, r.ID) {
+				mine = append(mine, r)
+			}
+		}
+		if v, ok, err = engine.VisitAt(e.loc, e.date(est.Start), mine, req, engineAppts(bs), est.Start); err != nil {
+			return engine.Appointment{}, "", false, err
+		}
+	}
+	if !ok {
+		if v, ok, err = engine.VisitAt(e.loc, e.date(est.Start), rs, req, engineAppts(bs), est.Start); err != nil {
+			return engine.Appointment{}, "", false, err
+		}
+	}
+	if !ok || v.Holds[0].ResourceID != est.ResourceID {
+		return engine.Appointment{}, "", false, nil
 	}
 	a := *draft
 	a.Lines = []engine.Line{line}

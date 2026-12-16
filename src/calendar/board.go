@@ -386,7 +386,7 @@ func (e *env) waitText(w *int) string {
 	if *w > boardFromAfterMin {
 		// before opening (or a long wait) a clock time reads better than
 		// "about 420 min" (hand test 2026-12-16)
-		return e.t.s("appt.cal.board_wait_from", e.hm(e.now.Add(time.Duration(*w)*time.Minute)))
+		return e.t.s("appt.cal.board_wait_from", e.whenText(e.now.Add(time.Duration(*w)*time.Minute)))
 	}
 	return e.t.s("appt.cal.board_wait_min", *w)
 }

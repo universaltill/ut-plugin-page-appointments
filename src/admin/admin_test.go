@@ -346,6 +346,9 @@ func TestLocale_EveryKeyDefinedAndUsed(t *testing.T) {
 	used["appointments.admin.types.no"] = true
 	used["appointments.admin.blocks.too_many"] = true // drawn in TestV2Admin_BlocksListBounded
 	used["appointments.retention.reason"] = true
+	// the 0.4 kind "staff" is offered only to a resource stored with it
+	// (drawn in round3_test.go)
+	used["appointments.admin.resources.kind.staff"] = true
 	// warnings resolved through the bundle (cell() + Sprintf), drawn in round2_test.go
 	used["appointments.admin.services.warn_no_person"] = true
 	used["appointments.admin.services.warn_no_kind"] = true

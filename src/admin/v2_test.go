@@ -21,9 +21,13 @@ func TestV2Admin_ResourceKinds(t *testing.T) {
 	h, repo := newHandler(t)
 	b, _ := json.Marshal(view(t, h, admin.ViewResources, ""))
 	for _, k := range []string{"practitioner", "room", "equipment", "chair", "other"} {
-		if !strings.Contains(string(b), "appointments.admin.resources.kind."+k) {
+		if !strings.Contains(string(b), `"value":"`+k+`"`) {
 			t.Fatalf("kind %s not offered: %s", k, b)
 		}
+	}
+	// a person who serves is named in the label pack's words (round 3)
+	if !strings.Contains(string(b), "appointments.label.generic.practitioner") {
+		t.Fatalf("practitioner not named by the pack: %s", b)
 	}
 	wantNotice(t, act(t, h, admin.ViewResources, admin.ActSaveResource, map[string]any{"resource": "_new", "name": "Room 2", "kind": "room"}), "info", "appointments.admin.saved")
 	rs, _ := repo.Resources(ctx)

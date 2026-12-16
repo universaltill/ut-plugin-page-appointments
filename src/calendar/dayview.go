@@ -187,14 +187,17 @@ func (e *env) dayDocument(d engine.Date, lead ...Component) (*Document, error) {
 // stateWord names a state in the shop's label pack (clinic: "Waiting room"
 // for checked in); a state the packs do not name keeps its own text, and a
 // cancel by the person served names them with the pack's word.
-func (e *env) stateWord(s engine.State) string {
+func (e *env) stateWord(s engine.State) string { return stateIn(e.t, e.pack, s) }
+
+// stateIn is stateWord for a pack and a translator (the replica has no env).
+func stateIn(t tr, pack labels.Pack, s engine.State) string {
 	if s == engine.CancelledByClient {
-		return e.t.s("appt.cal.state.cancelled_by_person", e.wordS(labels.Person))
+		return t.s("appt.cal.state.cancelled_by_person", t.s(pack.Key(labels.Person)))
 	}
 	for _, st := range labels.Statuses() {
 		if string(st) == string(s) {
-			return e.t.s(e.pack.StatusKey(st))
+			return t.s(pack.StatusKey(st))
 		}
 	}
-	return e.t.s("appt.cal.state." + string(s))
+	return t.s("appt.cal.state." + string(s))
 }
