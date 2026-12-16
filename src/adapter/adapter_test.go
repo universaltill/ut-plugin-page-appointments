@@ -45,6 +45,15 @@ type rig struct {
 func newRig(t *testing.T) *rig {
 	t.Helper()
 	db := memdb.New()
+	r := newRigOn(t, db)
+	r.db = db
+	return r
+}
+
+// newRigOn builds the rig on any store.DB (memdb, or a real SQLite in
+// sqlite_test.go) that already carries the migrations.
+func newRigOn(t *testing.T, db store.DB) *rig {
+	t.Helper()
 	c := &clk{t: time.Date(2026, 1, 14, 8, 0, 0, 0, time.UTC)}
 	n := 0
 	ids := func() string { n++; return fmt.Sprintf("id-%d", n) }
@@ -66,7 +75,7 @@ func newRig(t *testing.T) *rig {
 		t.Fatal(err)
 	}
 	st := &adapter.Store{Repo: repo, OriginTill: "till-main", Catalogue: cat{"cut": {Name: "Cut", Price: money.FromMinor(2500), Active: true}}}
-	return &rig{t: t, db: db, repo: repo, st: st, clk: c, d: calendar.Deps{Store: st, IDs: ids, Route: "/plugin/appointments"}}
+	return &rig{t: t, repo: repo, st: st, clk: c, d: calendar.Deps{Store: st, IDs: ids, Route: "/plugin/appointments"}}
 }
 
 func (r *rig) ask(action string, op *calendar.Operator, form map[string]any) calendar.Answer {

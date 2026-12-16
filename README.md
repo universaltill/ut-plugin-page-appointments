@@ -50,8 +50,11 @@ published until ADR-0221 is accepted and the owner enables publishing.
   shows a ticket number plus, per the Settings page, nothing, a first initial
   (default) or a first name: never a surname, phone or service. Calls are
   stored without names (migration 0004) and purged with the queue each day.
-  It refreshes when someone presses Refresh: the view format has no timed
-  refresh yet (core proposal in the build notes). The cloud screen link
+  It refreshes when someone presses Refresh. Settings "Redraw the queue
+  board every N seconds" (`board_refresh_s`, 0 = off, 3 to 60) adds a timed
+  `refresh` to the board document; leave it at 0 until the till release that
+  supports timed refresh is out (an older till refuses a document carrying
+  it). The cloud screen link
   (route B) is a later slice; `src/board` already builds its bounded
   (<= 8 KiB) snapshot.
 - Label packs (ut-docs#8354): the shop picks the words its screens use
@@ -60,7 +63,7 @@ published until ADR-0221 is accepted and the owner enables publishing.
   no vertical words (guard test in `src/labels`). The queue panel and the
   board use the pack today; the older calendar screens still use their own
   wording.
-- Engine v2 (ut-docs#8341, #8342; pure, `src/engine`, no store yet): service
+- Engine v2 (ut-docs#8341, #8342; `src/engine`, stored by migration 0005): service
   segments (active / processing / buffer; the catalogue item duration #8298
   as the default), several resources per visit (practitioner, room, chair,
   equipment) with `room_busy`-style reasons, breaks and rotating weeks,
@@ -70,9 +73,26 @@ published until ADR-0221 is accepted and the owner enables publishing.
   Shared vectors: `src/engine/testdata/vectors_v2.json` (`-update` to
   regenerate). The day view shows processing gaps, lists a visit under every
   resource it holds, cuts breaks out of the hours line and marks protected
-  times when the store offers them (`calendar.SlotRuler`). Storage of
-  segments, holds, blocks and the waitlist waits for `appointment-v2`
-  (ut-docs#8354).
+  times. Migration 0005 stores holds, segments, the wider resource kinds,
+  appointment types, protected times, the waiting list and extension-field
+  declarations in place (0.4/0.5 rows read back unchanged). The booking form
+  searches with `VisitAvailability`: a time option names the room and the
+  processing gap ("09:00 · Room 1 · gap 09:30-10:00"), the person serving can
+  be booked again inside a gap, and a protected time needs its type or a
+  recorded reason. A service with no waiting time and no extra need books
+  exactly as in 0.4.
+- Waiting list (ut-docs#8342; page `appointments.waitlist`, "Waiting list"):
+  staff add a first name, a service, a day window and optionally who; a
+  cancel offers the freed time to the first person who fits, staff call them
+  and press Accept and book or Declined; an unanswered offer expires after
+  `offer_ttl_min` (default 15) and moves on when the page is next opened. Only
+  one accept per freed time can win. The till sends no messages.
+- Setup (page `appointments.types`, "Types and protected times"): appointment
+  types with their own length, and protected times per person. Resource kinds
+  now include practitioner, room, equipment and other; a service can have a
+  waiting step, a last part and "Also needs" a room, chair or equipment.
+- `src/contract`: the appointment-v2 wire shapes, v1/v2 negotiation and
+  downgrade, neutral kinds, extension fields (health-level fields refused).
 - Not yet: provider calendars, deposits, reminders, phone requests from a
   replica (#7121), `min_pos_version` (set at release to the first stable till
   with ut-docs#7206 and universal-till#2811).

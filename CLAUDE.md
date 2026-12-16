@@ -14,10 +14,18 @@ writer). Manifest contract: ut-docs `reference/plugin-manifest.md`.
   Wired in `src/app/snapshot.go` (publish on change and on the 15-minute tick) and `src/calendar/replica.go` (read-only replica page).
 - `src/board` — pure builder of the queue board snapshot (ut-docs#8344): ticket
   numbers and, per setting, initials or first names only; 8 KiB cap. Drawn by
-  `src/calendar/board.go` (view `appointments.board`, read-only).
+  `src/calendar/board.go` (view `appointments.board`, read-only; optional timed
+  `refresh` from setting `board_refresh_s`, needs a till that knows it).
+- Engine v2 on the till: `src/calendar/booking.go` searches with
+  `engine.VisitAvailability`; `src/calendar/waitlist.go` is the waiting list
+  (view `appointments.waitlist`); `src/adapter/v2.go` implements
+  `calendar.SlotRuler` and `calendar.Waitlister` on migration 0005.
 - `src/labels` — vertical label packs (ut-docs#8354): neutral nouns and states
   mapped to locale keys per pack. Vertical words live only in `locales/`;
   `labels_test.go` guards `src/engine` and `src/store`.
+- `src/contract` — pure appointment-v2 contract: wire shapes, v1/v2
+  negotiation and downgrade, neutral kinds, extension-field declarations
+  (sensitivity `health`/`special` refused; also a CHECK in migration 0005).
 - `src/store` — repository over a small `DB` interface, migrations
   (`src/store/migrations`, copied to `db/migrations` in the artifact), purge,
   queue, completion outbox, settings (incl. the dark `checkout_handoff`

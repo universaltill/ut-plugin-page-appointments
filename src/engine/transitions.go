@@ -128,5 +128,19 @@ func Supersede(old Appointment, newStart time.Time, newResourceID, newID string,
 	n.Start = newStart
 	n.End = newStart.Add(old.End.Sub(old.Start))
 	n.Lines = append([]Line(nil), old.Lines...)
+	// Engine v2: the holds move with the visit (same offsets), and the lead
+	// resource's holds go to the new lead; every other resource keeps its
+	// place (a move to another practitioner keeps the room).
+	if len(old.Holds) > 0 {
+		d := newStart.Sub(old.Start)
+		n.Holds = make([]Hold, len(old.Holds))
+		for i, h := range old.Holds {
+			h.Start, h.End = h.Start.Add(d), h.End.Add(d)
+			if h.ResourceID == old.ResourceID {
+				h.ResourceID = newResourceID
+			}
+			n.Holds[i] = h
+		}
+	}
 	return n, nil
 }

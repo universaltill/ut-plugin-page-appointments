@@ -308,13 +308,15 @@ func TestLocale_EveryKeyDefinedAndUsed(t *testing.T) {
 	_ = repo.SetWorkingHours(ctx, "r1", map[time.Weekday][]engine.Window{time.Monday: {{StartMin: 540, EndMin: 600}}})
 	_, _ = repo.AddTimeOff(ctx, "r1", time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 2, 2, 0, 0, 0, 0, time.UTC), "away")
 	_ = repo.SaveService(ctx, engine.Service{SKU: "cut", DurationMin: 30, All: true, Active: true})
+	_ = repo.SaveType(ctx, store.TypeRecord{AppointmentType: engine.AppointmentType{Code: "new", Name: "New"}, Active: true})
+	_, _ = repo.AddBlock(ctx, engine.ProtectedBlock{ResourceID: "r1", Type: "new", Start: time.Date(2026, 1, 20, 9, 0, 0, 0, time.UTC), End: time.Date(2026, 1, 20, 10, 0, 0, 0, time.UTC)})
 	used := map[string]bool{}
 	filled := h
 	for _, pass := range []string{"filled", "empty"} {
 		if pass == "empty" {
 			h, _ = newHandler(t)
 		}
-		for _, v := range []string{admin.ViewResources, admin.ViewServices, admin.ViewHours, admin.ViewTimeOff, admin.ViewSettings} {
+		for _, v := range []string{admin.ViewResources, admin.ViewServices, admin.ViewHours, admin.ViewTimeOff, admin.ViewSettings, admin.ViewTypes} {
 			d := view(t, h, v, "")
 			b, _ := json.Marshal(d)
 			var g any
@@ -337,6 +339,12 @@ func TestLocale_EveryKeyDefinedAndUsed(t *testing.T) {
 	used["appointments.nav.today"] = true
 	used["appointments.nav.till"] = true
 	used["appointments.nav.board"] = true
+	used["appointments.nav.waitlist"] = true
+	used["appointments.nav.types"] = true
+	// table cells resolved through the bundle (cell()), so no key in the JSON
+	used["appointments.admin.types.yes"] = true
+	used["appointments.admin.types.no"] = true
+	used["appointments.admin.blocks.too_many"] = true // drawn in TestV2Admin_BlocksListBounded
 	used["appointments.retention.reason"] = true
 	var missing, unused []string
 	for k := range used {
@@ -387,7 +395,7 @@ func TestLocale_EnglishOnly(t *testing.T) {
 
 func TestViews_EmptyShop(t *testing.T) {
 	h, _ := newHandler(t)
-	for _, v := range []string{admin.ViewResources, admin.ViewServices, admin.ViewHours, admin.ViewTimeOff, admin.ViewSettings} {
+	for _, v := range []string{admin.ViewResources, admin.ViewServices, admin.ViewHours, admin.ViewTimeOff, admin.ViewSettings, admin.ViewTypes} {
 		d := view(t, h, v, "")
 		if d.Title == nil || d.Title.Key == "" {
 			t.Errorf("%s: no title", v)
@@ -454,7 +462,7 @@ func TestServices_SaveListPriceFromCatalogue(t *testing.T) {
 	// a service with no catalogue price shows an empty cell, not a made-up one
 	act(t, h, admin.ViewServices, admin.ActSaveService, map[string]any{"sku": "dye", "duration_min": "90", "buffer_min": "0", "all_resources": true})
 	b, _ = json.Marshal(view(t, h, admin.ViewServices, ""))
-	if !strings.Contains(string(b), `"dye",90,0,"*","Inactive",null`) {
+	if !strings.Contains(string(b), `"dye",90,"",0,"*","","Inactive",null`) {
 		t.Fatalf("%s", b)
 	}
 	for name, form := range map[string]map[string]any{

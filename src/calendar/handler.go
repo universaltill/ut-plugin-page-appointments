@@ -38,6 +38,9 @@ func (e *env) view(a Ask) (*Document, error) {
 	if a.View == ViewBoard {
 		return e.boardDocument()
 	}
+	if a.View == ViewWaitlist {
+		return e.waitlistDocument()
+	}
 	d := e.today()
 	if p, ok := parseISODate(a.Params["date"]); ok {
 		d = p
@@ -52,6 +55,10 @@ func (e *env) act(a Ask) (*Document, string, error) {
 		// The board is read-only: every action (refresh, or anything posted
 		// to it) only redraws it.
 		doc, err := e.boardDocument()
+		return doc, "", err
+	}
+	if a.View == ViewWaitlist || a.Action == "wl_show" {
+		doc, err := e.waitAct(a)
 		return doc, "", err
 	}
 	overlay := a.View == ViewToday || a.View == ViewTill

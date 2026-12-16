@@ -26,8 +26,24 @@ type Component map[string]any
 type Document struct {
 	Version    int         `json:"version"`
 	Title      Component   `json:"title,omitempty"`
+	Refresh    *Refresh    `json:"refresh,omitempty"`
 	Components []Component `json:"components"`
 }
+
+// Refresh asks the till to re-ask the view every EverySeconds seconds while
+// it is on screen (3..60; an unchanged document is answered 204 by core and
+// nothing redraws). Core's G2 seam (ADR-0121 section 7 amendment, local core
+// work 2026-12-15, not released): a till without it refuses the document, so
+// only the queue board sets it, and only when the shop turned it on.
+type Refresh struct {
+	EverySeconds int `json:"every_s"`
+}
+
+// Refresh limits of the view format.
+const (
+	minRefreshS = 3
+	maxRefreshS = 60
+)
 
 // Answer is the plugin's reply to a view or action ask: a document or a
 // redirect to one of the plugin's own routes, never both.
@@ -156,6 +172,9 @@ func CheckDocument(d Document) []string {
 	}
 	if d.Title != nil {
 		checkText("title", d.Title)
+	}
+	if r := d.Refresh; r != nil && (r.EverySeconds < minRefreshS || r.EverySeconds > maxRefreshS) {
+		add("refresh every_s %d (%d..%d)", r.EverySeconds, minRefreshS, maxRefreshS)
 	}
 	for i, c := range d.Components {
 		w := fmt.Sprintf("component %d (%v)", i, c["type"])

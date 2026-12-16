@@ -13,6 +13,8 @@ import (
 type Booking struct {
 	engine.Appointment
 	FirstName string
+	// Type is the appointment type code it was booked as (ut-docs#8342), "".
+	Type string
 }
 
 // Staff is a bookable resource with its display name. A provider-mastered

@@ -17,7 +17,8 @@ var userErrors = []error{
 	engine.ErrDepositInvalid, engine.ErrAmountTooLarge,
 	ErrNameRequired, ErrNameTooLong, ErrNameInvalid,
 	errActorRequired, errSlotTaken, errDatePast, errTimeInvalid, errProviderMove, errNoStaff, errGone,
-	errAckRequired, errManagerRequired,
+	errAckRequired, errManagerRequired, errTypeUnknown,
+	engine.ErrProtectedSlot, engine.ErrSlotTaken, engine.ErrOfferExpired, engine.ErrOutsideOnlineWindow,
 }
 
 var (
@@ -232,6 +233,13 @@ func (e *env) do(a Ask, v verb, b Booking) (*Document, error) {
 		return nil, err
 	}
 	msg := notice("info", e.t.lit("appt.cal.done", e.t.s(v.label), e.clientName(b)))
+	if next.State == engine.CancelledByClient || next.State == engine.CancelledByShop {
+		// The freed time goes to the waiting list now (the offer shows on
+		// the waiting-list page; staff call the person). The cancel is
+		// already saved: a waiting-list failure never reports it as failed;
+		// the next look at the waiting list moves the offers on.
+		_ = e.advanceWaitlist()
+	}
 	return e.dayDocument(day, msg)
 }
 

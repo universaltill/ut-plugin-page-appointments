@@ -30,6 +30,8 @@ func (h *Handler) build(ctx context.Context, view, locale, resource string, n *N
 		doc, err = h.timeOffDoc(ctx, locale)
 	case ViewSettings:
 		doc, err = h.settingsDoc(ctx)
+	case ViewTypes:
+		doc, err = h.typesDoc(ctx, locale)
 	default:
 		return errDoc("appointments.admin.error.unknown"), nil
 	}
@@ -107,8 +109,7 @@ func (h *Handler) resourcesDoc(ctx context.Context, locale, selected string) (Do
 		form(ActSaveResource, "appointments.admin.save",
 			Field{Name: "resource", Label: K("appointments.admin.resources.field.resource"), Kind: "select", Options: resourceOptions(rs, true), Value: cur.ID},
 			Field{Name: "name", Label: K("appointments.admin.resources.field.name"), Kind: "text", Required: true, Value: cur.DisplayName},
-			Field{Name: "kind", Label: K("appointments.admin.resources.field.kind"), Kind: "select", Value: cur.Kind, Options: []Option{
-				{"staff", K("appointments.admin.resources.kind.staff")}, {"chair", K("appointments.admin.resources.kind.chair")}}},
+			Field{Name: "kind", Label: K("appointments.admin.resources.field.kind"), Kind: "select", Value: cur.Kind, Options: kindOptions()},
 			Field{Name: "colour", Label: K("appointments.admin.resources.field.colour"), Kind: "text", Value: cur.Colour},
 			Field{Name: "status", Label: K("appointments.admin.resources.field.status"), Kind: "select", Value: status, Options: []Option{
 				{"active", K("appointments.admin.resources.status.active")}, {"inactive", K("appointments.admin.resources.status.inactive")}}},
@@ -154,11 +155,13 @@ func (h *Handler) servicesDoc(ctx context.Context, locale string) (Document, err
 					price = Money(p, set.Currency)
 				}
 			}
-			rows[i] = []any{s.SKU, s.DurationMin, s.BufferMin, who, cell(locale, yesNo(s.Active, "appointments.admin.resources.status.active", "appointments.admin.resources.status.inactive")), price}
+			rows[i] = []any{s.SKU, s.DurationMin, timingText(s), s.BufferMin, who, needsText(locale, s), cell(locale, yesNo(s.Active, "appointments.admin.resources.status.active", "appointments.admin.resources.status.inactive")), price}
 		}
 		cs = append(cs, table([]Column{
 			{K("appointments.admin.services.col.sku"), "text"}, {K("appointments.admin.services.col.duration"), "number"},
+			{K("appointments.admin.services.col.timing"), "text"},
 			{K("appointments.admin.services.col.buffer"), "number"}, {K("appointments.admin.services.col.resources"), "text"},
+			{K("appointments.admin.services.col.needs"), "text"},
 			{K("appointments.admin.services.col.status"), "text"}, {K("appointments.admin.services.col.price"), "money"},
 		}, rows))
 	}
@@ -166,6 +169,9 @@ func (h *Handler) servicesDoc(ctx context.Context, locale string) (Document, err
 		{Name: "sku", Label: K("appointments.admin.services.field.sku"), Kind: "text", Required: true},
 		{Name: "duration_min", Label: K("appointments.admin.services.field.duration"), Kind: "number", Required: true, Value: "30"},
 		{Name: "buffer_min", Label: K("appointments.admin.services.field.buffer"), Kind: "number", Required: true, Value: "0"},
+		{Name: "processing_min", Label: K("appointments.admin.services.field.processing"), Kind: "number", Value: "0"},
+		{Name: "finish_min", Label: K("appointments.admin.services.field.finish"), Kind: "number", Value: "0"},
+		{Name: "needs", Label: K("appointments.admin.services.field.needs"), Kind: "select", Options: needOptions(), Value: ""},
 		{Name: "active", Label: K("appointments.admin.services.field.active"), Kind: "toggle", Value: true},
 		{Name: "all_resources", Label: K("appointments.admin.services.field.all"), Kind: "toggle", Value: true},
 	}
@@ -173,6 +179,7 @@ func (h *Handler) servicesDoc(ctx context.Context, locale string) (Document, err
 		fields = append(fields, Field{Name: t.field, Label: L(t.label), Kind: "toggle"})
 	}
 	cs = append(cs, heading("appointments.admin.services.form"), paragraph("appointments.admin.services.price_hint"),
+		paragraph("appointments.admin.services.timing_hint"),
 		form(ActSaveService, "appointments.admin.save", fields...))
 	return newDoc(kTitleServices, cs...), nil
 }
@@ -311,6 +318,7 @@ func (h *Handler) settingsDoc(ctx context.Context) (Document, error) {
 		paragraph("appointments.admin.settings.privacy"),
 		paragraph("appointments.admin.settings.checkout_handoff_help"),
 		paragraph("appointments.admin.settings.display_help"),
+		paragraph("appointments.admin.settings.v2_help"),
 		form(ActSaveSettings, "appointments.admin.save",
 			Field{Name: "slot_step_min", Label: K("appointments.admin.settings.field.slot_step"), Kind: "select", Options: opts, Value: num(s.SlotStepMin)},
 			Field{Name: "no_show_grace_min", Label: K("appointments.admin.settings.field.no_show_grace"), Kind: "number", Required: true, Value: num(s.NoShowGraceMin)},
@@ -323,6 +331,12 @@ func (h *Handler) settingsDoc(ctx context.Context) (Document, error) {
 			Field{Name: "currency", Label: K("appointments.admin.settings.field.currency"), Kind: "text", Required: true, Value: s.Currency},
 			Field{Name: "label_pack", Label: K("appointments.admin.settings.field.label_pack"), Kind: "select", Options: packs, Value: s.LabelPack},
 			Field{Name: "board_names", Label: K("appointments.admin.settings.field.board_names"), Kind: "select", Options: names, Value: s.BoardNames},
+			Field{Name: "board_refresh_s", Label: K("appointments.admin.settings.field.board_refresh"), Kind: "number", Required: true, Value: num(s.BoardRefreshS)},
+			Field{Name: "offer_ttl_min", Label: K("appointments.admin.settings.field.offer_ttl"), Kind: "number", Required: true, Value: num(s.OfferTTLMin)},
+			Field{Name: "online_lead_min", Label: K("appointments.admin.settings.field.online_lead"), Kind: "number", Required: true, Value: num(s.Online.LeadMin)},
+			Field{Name: "online_horizon_days", Label: K("appointments.admin.settings.field.online_horizon"), Kind: "number", Required: true, Value: num(s.Online.HorizonDays)},
+			Field{Name: "online_auto_confirm", Label: K("appointments.admin.settings.field.online_auto_confirm"), Kind: "toggle", Value: s.Online.AutoConfirm},
+			Field{Name: "online_new_persons", Label: K("appointments.admin.settings.field.online_new_persons"), Kind: "toggle", Value: s.Online.NewPersonsOnline},
 		),
 	), nil
 }

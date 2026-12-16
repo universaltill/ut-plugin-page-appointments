@@ -105,6 +105,7 @@ type PurgeResult struct {
 	Chains int // chains whose names were blanked
 	Rows   int // rows blanked
 	Queue  int // queue entries deleted (older than the business day, or seated)
+	Wait   int // waitlist entries deleted (their window has ended)
 }
 
 // Purge blanks client_first_name, in place, on every row of each appointment
@@ -125,7 +126,13 @@ func (r *Repository) Purge(ctx context.Context) (PurgeResult, error) {
 	if err != nil {
 		return res, err
 	}
-	res.Queue, err = r.PurgeQueue(ctx, day)
+	if res.Queue, err = r.PurgeQueue(ctx, day); err != nil {
+		return res, err
+	}
+	r.mu.Lock()
+	n, err := r.purgeWaitlist(ctx, r.clock.Now())
+	r.mu.Unlock()
+	res.Wait = int(n)
 	return res, err
 }
 

@@ -6,6 +6,13 @@ const (
 	SQLUpsertResource = `INSERT INTO resources (id, kind, display_name, colour, status, logbook_staff_ref) VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT(id) DO UPDATE SET kind = ?2, display_name = ?3, colour = ?4, status = ?5, logbook_staff_ref = ?6`
 	SQLListResources  = `SELECT id, kind, display_name, colour, status, logbook_staff_ref FROM resources ORDER BY id`
 
+	// Engine-v2 timing of a resource (migration 0005): breaks and rota as
+	// JSON ('' = none), each written in one statement. SQLUpsertResource never
+	// touches them, so saving the name keeps the breaks.
+	SQLListResourceTiming = `SELECT id, breaks, rota FROM resources ORDER BY id`
+	SQLSetResourceBreaks  = `UPDATE resources SET breaks = ?2 WHERE id = ?1`
+	SQLSetResourceRota    = `UPDATE resources SET rota = ?2 WHERE id = ?1`
+
 	SQLDeleteWorkingHours = `DELETE FROM working_hours WHERE resource_id = ?1`
 	SQLInsertWorkingHour  = `INSERT INTO working_hours (resource_id, weekday, start_min, end_min) VALUES (?1, ?2, ?3, ?4)`
 	SQLListWorkingHours   = `SELECT resource_id, weekday, start_min, end_min FROM working_hours ORDER BY resource_id, weekday, start_min`
@@ -14,34 +21,58 @@ const (
 	SQLDeleteTimeOff = `DELETE FROM time_off WHERE id = ?1`
 	SQLListTimeOff   = `SELECT id, resource_id, from_utc, to_utc, reason FROM time_off ORDER BY resource_id, from_utc, id`
 
-	SQLUpsertService         = `INSERT INTO services (sku, duration_min, buffer_min, all_resources, active) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT(sku) DO UPDATE SET duration_min = ?2, buffer_min = ?3, all_resources = ?4, active = ?5`
+	// SQLUpsertService writes the engine-v2 timing (segments, requires: JSON,
+	// '' = none) in the same statement as the row, so a crash never leaves a
+	// service half v2.
+	SQLUpsertService         = `INSERT INTO services (sku, duration_min, buffer_min, all_resources, active, segments, requires) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT(sku) DO UPDATE SET duration_min = ?2, buffer_min = ?3, all_resources = ?4, active = ?5, segments = ?6, requires = ?7`
 	SQLDeleteServiceResource = `DELETE FROM service_resources WHERE sku = ?1`
 	SQLInsertServiceResource = `INSERT INTO service_resources (sku, resource_id) VALUES (?1, ?2)`
-	SQLListServices          = `SELECT sku, duration_min, buffer_min, all_resources, active FROM services ORDER BY sku`
+	SQLListServices          = `SELECT sku, duration_min, buffer_min, all_resources, active, segments, requires FROM services ORDER BY sku`
 	SQLListServiceResources  = `SELECT sku, resource_id FROM service_resources ORDER BY sku, resource_id`
 
 	SQLUpsertSetting = `INSERT INTO settings (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = ?2`
 	SQLListSettings  = `SELECT key, value FROM settings ORDER BY key`
 
-	apptCols = `id, origin_till_id, source, resource_id, start_utc, end_utc, buffer_min, walk_in, state, client_first_name, currency, sale_ref, late_cancel, supersedes_id, created_at`
+	apptCols = `id, origin_till_id, source, resource_id, start_utc, end_utc, buffer_min, walk_in, state, client_first_name, currency, sale_ref, late_cancel, supersedes_id, created_at, appt_type`
 
-	SQLInsertAppointment = `INSERT INTO appointments (` + apptCols + `) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)`
+	SQLInsertAppointment = `INSERT INTO appointments (` + apptCols + `) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)`
 	// SQLInsertAppointmentFree is SQLInsertAppointment guarded, in the same
-	// statement, against an overlapping row on the same resource that holds
-	// time (booked, confirmed, checked_in, in_service; never superseded;
-	// neither the row itself nor the row it supersedes ?14). The host runs
-	// several events of one plugin at once and has no transaction, so the
-	// calendar's conflict check and the write are otherwise two calls: 0 rows
-	// affected means another event took the slot in between. The overlap is
-	// the engine's: [start, end + buffer) meets [?5, ?6 + ?7 min).
-	SQLInsertAppointmentFree = `INSERT INTO appointments (` + apptCols + `) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15 WHERE NOT EXISTS (SELECT 1 FROM appointments e WHERE e.resource_id = ?4 AND e.id <> ?1 AND e.id <> ?14 AND e.state IN ('booked', 'confirmed', 'checked_in', 'in_service') AND e.start_utc < ?6 + ?7 * 60 AND e.end_utc + e.buffer_min * 60 > ?5 AND NOT EXISTS (SELECT 1 FROM appointments s WHERE s.supersedes_id = e.id))`
-	SQLInsertLine            = `INSERT OR IGNORE INTO appointment_lines (appointment_id, line_no, sku, name_snapshot, qty, amount_minor, duration_min, buffer_min) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)`
-	SQLGetAppointment        = `SELECT ` + apptCols + ` FROM appointments WHERE id = ?1`
+	// statement, against an overlapping row that holds time (booked,
+	// confirmed, checked_in, in_service; never superseded; neither the row
+	// itself nor the row it supersedes ?14). The host runs several events of
+	// one plugin at once and has no transaction, so the calendar's conflict
+	// check and the write are otherwise two calls: 0 rows affected means
+	// another event took the slot in between.
+	//
+	// What a row occupies (engine.HoldsOf): its appointment_holds rows
+	// (engine v2, written before the row), or, for a row without any (0.4),
+	// its resource over [start, end + buffer). The candidate's own holds are
+	// the rows already written under ?1, else [?5, ?6 + ?7 min) on ?4. Two
+	// rows clash when they share a resource at an instant; the four cases
+	// (v2/0.4 on each side) are spelled out, since SQLite has no LATERAL
+	// join. The outer window is a pre-filter only (every hold lies inside
+	// [start, end + buffer)).
+	SQLInsertAppointmentFree = `INSERT INTO appointments (` + apptCols + `) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16 WHERE NOT EXISTS (SELECT 1 FROM appointments e WHERE e.id <> ?1 AND e.id <> ?14 AND e.state IN ('booked', 'confirmed', 'checked_in', 'in_service') AND e.start_utc < ?6 + ?7 * 60 AND e.end_utc + e.buffer_min * 60 > ?5 AND NOT EXISTS (SELECT 1 FROM appointments s WHERE s.supersedes_id = e.id) AND (` +
+		`EXISTS (SELECT 1 FROM appointment_holds h JOIN appointment_holds c ON c.resource_id = h.resource_id WHERE h.appointment_id = e.id AND c.appointment_id = ?1 AND h.start_utc < c.end_utc AND c.start_utc < h.end_utc)` +
+		` OR (NOT EXISTS (SELECT 1 FROM appointment_holds c WHERE c.appointment_id = ?1) AND EXISTS (SELECT 1 FROM appointment_holds h WHERE h.appointment_id = e.id AND h.resource_id = ?4 AND h.start_utc < ?6 + ?7 * 60 AND ?5 < h.end_utc))` +
+		` OR (NOT EXISTS (SELECT 1 FROM appointment_holds h WHERE h.appointment_id = e.id) AND EXISTS (SELECT 1 FROM appointment_holds c WHERE c.appointment_id = ?1 AND c.resource_id = e.resource_id AND c.start_utc < e.end_utc + e.buffer_min * 60 AND e.start_utc < c.end_utc))` +
+		` OR (NOT EXISTS (SELECT 1 FROM appointment_holds h WHERE h.appointment_id = e.id) AND NOT EXISTS (SELECT 1 FROM appointment_holds c WHERE c.appointment_id = ?1) AND e.resource_id = ?4)))`
+	SQLInsertLine = `INSERT OR IGNORE INTO appointment_lines (appointment_id, line_no, sku, name_snapshot, qty, amount_minor, duration_min, buffer_min, segments) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)`
+	// Holds of an engine-v2 row (migration 0005), written before the row like
+	// its lines: unreferenced until the row exists, immutable after.
+	SQLInsertHold = `INSERT OR IGNORE INTO appointment_holds (appointment_id, hold_no, resource_id, kind, segment, start_utc, end_utc) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)`
+	SQLListHolds  = `SELECT appointment_id, hold_no, resource_id, kind, segment, start_utc, end_utc FROM appointment_holds WHERE appointment_id = ?1 ORDER BY hold_no`
+	// SQLListHoldsWindow lists the holds of the rows SQLListCurrent returns
+	// for the same arguments.
+	SQLListHoldsWindow = `SELECT h.appointment_id AS appointment_id, h.hold_no AS hold_no, h.resource_id AS resource_id, h.kind AS kind, h.segment AS segment, h.start_utc AS start_utc, h.end_utc AS end_utc FROM appointment_holds h JOIN appointments a ON a.id = h.appointment_id WHERE a.end_utc + a.buffer_min * 60 > ?1 AND a.start_utc < ?2 AND (?3 = '' OR a.resource_id = ?3 OR EXISTS (SELECT 1 FROM appointment_holds x WHERE x.appointment_id = a.id AND x.resource_id = ?3)) AND NOT EXISTS (SELECT 1 FROM appointments s WHERE s.supersedes_id = a.id) ORDER BY h.appointment_id, h.hold_no`
+	SQLGetAppointment  = `SELECT ` + apptCols + ` FROM appointments WHERE id = ?1`
 	// SQLListCurrent returns the non-superseded rows whose hold interval
-	// [start, end + buffer) meets [?1, ?2); ?3 is a resource id or ''.
-	SQLListCurrent   = `SELECT ` + apptCols + ` FROM appointments a WHERE a.end_utc + a.buffer_min * 60 > ?1 AND a.start_utc < ?2 AND (?3 = '' OR a.resource_id = ?3) AND NOT EXISTS (SELECT 1 FROM appointments s WHERE s.supersedes_id = a.id) ORDER BY a.start_utc, a.id`
+	// [start, end + buffer) meets [?1, ?2); ?3 is a resource id or '' (a
+	// resource matches as the lead or through any hold, so a room lists the
+	// visits that use it).
+	SQLListCurrent   = `SELECT ` + apptCols + ` FROM appointments a WHERE a.end_utc + a.buffer_min * 60 > ?1 AND a.start_utc < ?2 AND (?3 = '' OR a.resource_id = ?3 OR EXISTS (SELECT 1 FROM appointment_holds x WHERE x.appointment_id = a.id AND x.resource_id = ?3)) AND NOT EXISTS (SELECT 1 FROM appointments s WHERE s.supersedes_id = a.id) ORDER BY a.start_utc, a.id`
 	SQLHasSuperseder = `SELECT id FROM appointments WHERE supersedes_id = ?1 LIMIT 1`
-	SQLListLines     = `SELECT appointment_id, line_no, sku, name_snapshot, qty, amount_minor, duration_min, buffer_min FROM appointment_lines WHERE appointment_id = ?1 ORDER BY line_no`
+	SQLListLines     = `SELECT appointment_id, line_no, sku, name_snapshot, qty, amount_minor, duration_min, buffer_min, segments FROM appointment_lines WHERE appointment_id = ?1 ORDER BY line_no`
 	// SQLSetProjection moves the state projection; ?5 is the expected old state
 	// (an optimistic check: 0 rows affected means someone else moved it).
 	SQLSetProjection = `UPDATE appointments SET state = ?2, late_cancel = ?3, sale_ref = ?4 WHERE id = ?1 AND state = ?5`
@@ -92,4 +123,40 @@ const (
 	SQLPendingOutbox = `SELECT appointment_id, sale_ref, payload FROM completion_outbox WHERE published = 0 ORDER BY appointment_id LIMIT 20`
 	SQLMarkPublished = `UPDATE completion_outbox SET published = 1 WHERE appointment_id = ?1`
 	SQLUnoutboxed    = `SELECT a.id AS id FROM appointments a WHERE a.state = 'completed' AND a.sale_ref <> '' AND NOT EXISTS (SELECT 1 FROM completion_outbox o WHERE o.appointment_id = a.id) AND NOT EXISTS (SELECT 1 FROM appointments s WHERE s.supersedes_id = a.id) ORDER BY a.id LIMIT 20`
+
+	// ---- engine v2 slot rules and waitlist (migration 0005) --------------
+
+	SQLUpsertType = `INSERT INTO appointment_types (code, name, duration_min, online, active) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT(code) DO UPDATE SET name = ?2, duration_min = ?3, online = ?4, active = ?5`
+	SQLListTypes  = `SELECT code, name, duration_min, online, active FROM appointment_types ORDER BY code`
+
+	SQLInsertBlock = `INSERT INTO protected_blocks (id, resource_id, type, start_utc, end_utc, unlock_before_min) VALUES (?1, ?2, ?3, ?4, ?5, ?6)`
+	SQLDeleteBlock = `DELETE FROM protected_blocks WHERE id = ?1`
+	// SQLListBlocks lists the blocks meeting [?1, ?2).
+	SQLListBlocks = `SELECT id, resource_id, type, start_utc, end_utc, unlock_before_min FROM protected_blocks WHERE end_utc > ?1 AND start_utc < ?2 ORDER BY start_utc, id LIMIT 500`
+
+	// The waitlist holds a first name and an opaque person ref only (no
+	// contact on the till, ADR-0221 section 7). An entry leaves with its
+	// window (SQLPurgeWait on the tick), its offers with it.
+	// SQLInsertWait numbers the entry in the same statement (one after the
+	// highest), so two writers never share a number (review 2026-12-16).
+	SQLInsertWait  = `INSERT INTO waitlist (id, seq, first_name, person_ref, skus, duration_min, resource_ids, from_utc, to_utc, active, created_at) SELECT ?1, COALESCE(MAX(seq), 0) + 1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1, ?9 FROM waitlist`
+	SQLListWait    = `SELECT id, seq, first_name, person_ref, skus, duration_min, resource_ids, from_utc, to_utc, active, created_at FROM waitlist WHERE to_utc > ?1 ORDER BY seq, id LIMIT 500`
+	SQLWaitSeq     = `SELECT seq FROM waitlist WHERE id = ?1`
+	SQLSetWaitDone = `UPDATE waitlist SET active = 0 WHERE id = ?1 AND active = 1`
+	SQLDeleteWait  = `DELETE FROM waitlist WHERE id = ?1`
+	SQLPurgeWait   = `DELETE FROM waitlist WHERE to_utc <= ?1`
+	SQLInsertOffer = `INSERT INTO waitlist_offers (id, entry_id, slot_id, at_utc, expires_utc, state) VALUES (?1, ?2, ?3, ?4, ?5, ?6)`
+	SQLListOffers  = `SELECT id, entry_id, slot_id, at_utc, expires_utc, state FROM waitlist_offers ORDER BY at_utc, id LIMIT 1000`
+	// SQLSetOfferState moves an offer from state ?3 to ?2 (0 rows: someone
+	// else moved it; the unique index refuses a second accepted offer).
+	SQLSetOfferState = `UPDATE waitlist_offers SET state = ?2 WHERE id = ?1 AND state = ?3`
+	SQLPurgeOffers   = `DELETE FROM waitlist_offers WHERE entry_id NOT IN (SELECT id FROM waitlist)`
+	// SQLListFreed lists the current cancelled rows starting in [?1, ?2): the
+	// time they freed is what the waitlist offers.
+	SQLListFreed = `SELECT ` + apptCols + ` FROM appointments a WHERE a.state IN ('cancelled_by_client', 'cancelled_by_shop') AND a.start_utc >= ?1 AND a.start_utc < ?2 AND NOT EXISTS (SELECT 1 FROM appointments s WHERE s.supersedes_id = a.id) ORDER BY a.start_utc, a.id LIMIT 200`
+
+	// Extension field declarations (appointment-v2): never a core column.
+	// The CHECK refuses health / special data a second time.
+	SQLUpsertField = `INSERT INTO extension_fields (key, entity, type, label_key, sensitivity, choices, declared_by) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT(key) DO UPDATE SET entity = ?2, type = ?3, label_key = ?4, sensitivity = ?5, choices = ?6, declared_by = ?7`
+	SQLListFields  = `SELECT key, entity, type, label_key, sensitivity, choices, declared_by FROM extension_fields ORDER BY key`
 )

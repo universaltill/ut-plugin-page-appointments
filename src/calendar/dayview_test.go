@@ -80,11 +80,11 @@ func TestDayView_AutumnBackDay(t *testing.T) {
 	}
 	// a repeated wall-clock label is told apart by zone in the time select
 	e := &env{loc: london(t)}
-	opts, _ := e.slotOptions([]engine.Slot{
-		{Start: time.Date(2026, 10, 25, 0, 30, 0, 0, time.UTC)},
-		{Start: time.Date(2026, 10, 25, 1, 30, 0, 0, time.UTC)},
-		{Start: time.Date(2026, 10, 25, 2, 0, 0, 0, time.UTC)},
-	})
+	vs := func(h, m int) engine.VisitSlot {
+		st := time.Date(2026, 10, 25, h, m, 0, 0, time.UTC)
+		return engine.VisitSlot{Start: st, Holds: []engine.Hold{{ResourceID: "st1", Segment: engine.SegmentActive, Start: st, End: st.Add(30 * time.Minute)}}}
+	}
+	opts, _ := e.slotOptions([]engine.VisitSlot{vs(0, 30), vs(1, 30), vs(2, 0)})
 	got := []string{opts[0]["label"].(Component)["literal"].(string), opts[1]["label"].(Component)["literal"].(string), opts[2]["label"].(Component)["literal"].(string)}
 	if got[0] != "01:30 BST" || got[1] != "01:30 GMT" || got[2] != "02:00" {
 		t.Fatalf("%v", got)

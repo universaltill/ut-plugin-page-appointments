@@ -388,3 +388,37 @@ func TestQueue_CalledEntriesKeepTheirButtons(t *testing.T) {
 		t.Fatalf("buttons: %s", text(doc))
 	}
 }
+
+// The board asks the till to redraw it on a timer only when the shop turned
+// the board refresh on (setting board_refresh_s): an older till refuses the
+// whole document when it carries "refresh", so off is the default.
+func TestBoard_RefreshFollowsSetting(t *testing.T) {
+	c := newCallFake(t)
+	d := callDeps(c)
+	doc := run(t, d, boardAsk("", jan14(t, 10, 0))).Document
+	if doc.Refresh != nil {
+		t.Fatalf("refresh without the setting: %+v", doc.Refresh)
+	}
+	b, _ := json.Marshal(doc)
+	if strings.Contains(string(b), `"refresh"`) {
+		t.Fatalf("an older till would refuse this document: %s", b)
+	}
+	c.prefs.BoardRefreshS = 10
+	doc = run(t, d, boardAsk("", jan14(t, 10, 0))).Document
+	if doc.Refresh == nil || doc.Refresh.EverySeconds != 10 {
+		t.Fatalf("%+v", doc.Refresh)
+	}
+	b, _ = json.Marshal(doc)
+	if !strings.Contains(string(b), `"refresh":{"every_s":10}`) {
+		t.Fatalf("wire shape: %s", b)
+	}
+	// only the board refreshes: the day page never does
+	if day := run(t, d, Ask{View: ViewDay, Locale: "en", Now: jan14(t, 10, 0)}).Document; day.Refresh != nil {
+		t.Fatal("day page refreshes")
+	}
+	for _, bad := range []int{2, 61} {
+		if errs := CheckDocument(Document{Version: 1, Refresh: &Refresh{EverySeconds: bad}}); len(errs) == 0 {
+			t.Errorf("refresh %d accepted", bad)
+		}
+	}
+}

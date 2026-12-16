@@ -18,7 +18,7 @@ var ctx = context.Background()
 
 func TestMigrations_LoadAndShape(t *testing.T) {
 	ms, err := store.Migrations()
-	if err != nil || len(ms) != 4 || ms[0].Name != "schema" || ms[1].Name != "appointments" || ms[2].Name != "queue_chain" || ms[3].Name != "queue_calls" {
+	if err != nil || len(ms) != 5 || ms[0].Name != "schema" || ms[1].Name != "appointments" || ms[2].Name != "queue_chain" || ms[3].Name != "queue_calls" || ms[4].Name != "engine_v2" {
 		t.Fatalf("%v %+v", err, ms)
 	}
 	if len(ms[0].Checksum()) != 64 || ms[0].Checksum() == ms[1].Checksum() {
@@ -71,7 +71,7 @@ func TestSchema_ImmutabilityTriggers_SQLite(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	_, err := c.Exec(ctx, store.SQLInsertAppointment, "a1", "t", "own", "r1", 1000, 2800, 0, 0, "booked", "Ann", "GBP", "", 0, "", 1)
+	_, err := c.Exec(ctx, store.SQLInsertAppointment, "a1", "t", "own", "r1", 1000, 2800, 0, 0, "booked", "Ann", "GBP", "", 0, "", 1, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +158,7 @@ func TestResourceValidation(t *testing.T) {
 	forEachBackend(t, func(t *testing.T, e *env) {
 		bad := []store.ResourceRecord{
 			{Resource: engine.Resource{ID: "", Kind: "chair"}, DisplayName: "x"},
-			{Resource: engine.Resource{ID: "r", Kind: "room"}, DisplayName: "x"},
+			{Resource: engine.Resource{ID: "r", Kind: "desk"}, DisplayName: "x"}, // room is a v2 kind since 0005; an unknown kind is not
 			{Resource: engine.Resource{ID: "r", Kind: "chair"}, DisplayName: "  "},
 			{Resource: engine.Resource{ID: "r", Kind: "chair"}, DisplayName: strings.Repeat("x", 81)},
 		}

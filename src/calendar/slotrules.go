@@ -7,9 +7,8 @@ import (
 )
 
 // SlotRuler is implemented by a Store that keeps protected blocks and
-// appointment types (ut-docs#8342). A Store without it shows neither: the
-// 0.4 store has no table for them yet (appointment-v2 and migration 0004,
-// ut-docs#8354).
+// appointment types (ut-docs#8342; adapter.Store on migration 0005). A Store
+// without it shows neither. AppointmentTypes lists the active types only.
 type SlotRuler interface {
 	// ProtectedBlocks returns the blocks that overlap [from, to).
 	ProtectedBlocks(from, to time.Time) ([]engine.ProtectedBlock, error)
@@ -59,27 +58,4 @@ func (e *env) blockText(b engine.ProtectedBlock) string {
 		return e.t.s("appt.cal.protected_open", span, e.typeLabel(b.Type))
 	}
 	return e.t.s("appt.cal.protected_block", span, e.typeLabel(b.Type), e.dateLabel(e.date(at))+" "+e.hm(at))
-}
-
-// slotMarks returns, per slot start, the label of the still-locked block the
-// slot runs into on that resource. Staff see the time, marked; the online
-// page (cloud, later) never shows it (engine.VisitAvailability).
-func (e *env) slotMarks(resourceID string, slots []engine.Slot) map[time.Time]string {
-	if len(slots) == 0 {
-		return nil
-	}
-	blocks, err := e.protectedBlocks(slots[0].Start, slots[len(slots)-1].End)
-	if err != nil || len(blocks) == 0 {
-		return nil
-	}
-	out := map[time.Time]string{}
-	for _, s := range slots {
-		for _, b := range blocks {
-			if b.ResourceID == resourceID && e.now.Before(unlockAt(b)) && s.Start.Before(b.End) && b.Start.Before(s.End) {
-				out[s.Start] = e.t.s("appt.cal.slot_protected", e.typeLabel(b.Type))
-				break
-			}
-		}
-	}
-	return out
 }

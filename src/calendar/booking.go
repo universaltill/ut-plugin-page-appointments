@@ -3,6 +3,7 @@ package calendar
 import (
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -17,6 +18,7 @@ var (
 	errTimeInvalid   = errors.New("time_invalid")
 	errProviderMove  = errors.New("provider_move")
 	errNoStaff       = errors.New("no_staff")
+	errTypeUnknown   = errors.New("type_unknown")
 )
 
 const (
@@ -34,8 +36,9 @@ type bookingForm struct {
 	date     engine.Date
 	name     string
 	override bool // draw the manager override fields
-	slots    []engine.Slot
+	slots    []engine.VisitSlot
 	showAll  bool
+	typ      string // appointment type code ("" none)
 }
 
 func (e *env) bookableStaff() []Staff {
@@ -47,6 +50,23 @@ func (e *env) bookableStaff() []Staff {
 	}
 	return out
 }
+
+// leadStaff are the resources a booking can be made with: people and the
+// 0.4 bookables (chairs). A room or a piece of equipment is never "who" a
+// person books; the search adds it to the visit (engine v2).
+func (e *env) leadStaff() []Staff {
+	var out []Staff
+	for _, s := range e.bookableStaff() {
+		if s.Kind != engine.ResourceRoom && s.Kind != engine.ResourceEquipment {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// isV2 reports whether a service books an engine-v2 visit (own segments or
+// several resource kinds). Any other service books a 0.4 row, as before.
+func isV2(s engine.Service) bool { return len(s.Segments) > 0 || len(s.Requires) > 0 }
 
 func (e *env) canOverride() bool { return e.policy.AllowDoubleBooking && e.op.IsManager() }
 
@@ -67,20 +87,41 @@ func (e *env) dateOptions(sel engine.Date) []Component {
 	return out
 }
 
-// slotLabels shows wall-clock times; on a clock-change day two slots can read
-// the same, and then the zone abbreviation tells them apart.
-func (e *env) slotOptions(slots []engine.Slot) ([]Component, bool) {
-	count := map[string]int{}
+// slotValue is a time option's value: the start, and for a visit that holds
+// more than its lead resource the other resources ("<RFC3339>|rm1,eq2"). The
+// post is never trusted: place() looks the value up in a fresh search.
+func slotValue(v engine.VisitSlot) string {
+	val := v.Start.UTC().Format(time.RFC3339)
+	var others []string
+	seen := map[string]bool{v.Holds[0].ResourceID: true}
+	for _, h := range v.Holds {
+		if !seen[h.ResourceID] {
+			seen[h.ResourceID] = true
+			others = append(others, h.ResourceID)
+		}
+	}
+	if len(others) > 0 {
+		val += "|" + strings.Join(others, ",")
+	}
+	return val
+}
+
+// slotOptions shows wall-clock times; on a clock-change day two slots can read
+// the same, and then the zone abbreviation tells them apart. A visit that
+// takes a room shows the room, a processing gap shows when the person served
+// waits (the practitioner is free), a protected time is marked.
+func (e *env) slotOptions(slots []engine.VisitSlot) ([]Component, bool) {
+	count := map[string]int{} // distinct instants per wall-clock label
+	seenAt := map[time.Time]bool{}
 	for _, s := range slots {
-		count[e.hm(s.Start)]++
+		if !seenAt[s.Start] {
+			seenAt[s.Start] = true
+			count[e.hm(s.Start)]++
+		}
 	}
 	cut := false
 	if len(slots) > maxOptions {
 		slots, cut = slots[:maxOptions], true
-	}
-	marks := map[time.Time]string{}
-	if len(slots) > 0 {
-		marks = e.slotMarks(slots[0].ResourceID, slots)
 	}
 	out := make([]Component, len(slots))
 	for i, s := range slots {
@@ -89,10 +130,20 @@ func (e *env) slotOptions(slots []engine.Slot) ([]Component, bool) {
 			zone, _ := s.Start.In(e.loc).Zone()
 			label += " " + zone
 		}
-		if m := marks[s.Start]; m != "" {
-			label += " (" + m + ")"
+		seen := map[string]bool{s.Holds[0].ResourceID: true}
+		for _, h := range s.Holds {
+			if !seen[h.ResourceID] {
+				seen[h.ResourceID] = true
+				label += " · " + e.staffName(h.ResourceID)
+			}
 		}
-		out[i] = option(s.Start.UTC().Format(time.RFC3339), Lit(label))
+		for _, g := range engine.ProcessingSpans(engine.Appointment{Holds: s.Holds}) {
+			label += " · " + e.t.s("appt.cal.slot_gap", e.hm(g[0])+"-"+e.hm(g[1]))
+		}
+		if s.Protected {
+			label += " (" + e.t.s("appt.cal.slot_protected", e.typeLabel(s.ProtectedType)) + ")"
+		}
+		out[i] = option(slotValue(s), Lit(label))
 	}
 	return out, cut
 }
@@ -100,7 +151,7 @@ func (e *env) slotOptions(slots []engine.Slot) ([]Component, bool) {
 func (e *env) form(f bookingForm) []Component {
 	var out []Component
 	staffOpts := make([]Component, 0, len(e.staff))
-	for _, s := range e.bookableStaff() {
+	for _, s := range e.leadStaff() {
 		staffOpts = append(staffOpts, option(s.ID, Lit(s.Name)))
 	}
 	var fields []Component
@@ -112,6 +163,9 @@ func (e *env) form(f bookingForm) []Component {
 	fields = append(fields, field("date", Key("appt.cal.date"), "select", true, isoDate(f.date), e.dateOptions(f.date)))
 	if f.moveID == "" {
 		fields = append(fields, field("first_name", Key("appt.cal.first_name_only"), "text", true, f.name, nil))
+		if opts := e.typeOptions(); len(opts) > 0 {
+			fields = append(fields, field("type", Key("appt.cal.type"), "select", false, nonEmpty(f.typ, opts), opts))
+		}
 	}
 	submit := Key("appt.cal.find_times")
 	if f.two {
@@ -121,6 +175,12 @@ func (e *env) form(f bookingForm) []Component {
 		}
 		if cut {
 			out = append(out, notice("info", e.t.lit("appt.cal.times_cut", maxOptions)))
+		}
+		for _, s := range f.slots {
+			if s.Protected {
+				fields = append(fields, field("protected_reason", Key("appt.cal.protected_reason"), "text", false, nil, nil))
+				break
+			}
 		}
 		if f.override {
 			out = append(out, para(Key("appt.cal.override_hint")))
@@ -157,7 +217,7 @@ func (e *env) newBooking(date engine.Date, lead ...Component) (*Document, error)
 // back, so a refusal never costs them their entries.
 func (e *env) newBookingWith(f bookingForm, lead ...Component) (*Document, error) {
 	date := f.date
-	if len(e.bookableStaff()) == 0 || len(e.activeServiceOptions()) == 0 {
+	if len(e.leadStaff()) == 0 || len(e.activeServiceOptions()) == 0 {
 		return e.dayDocument(date, e.errNotice(errNoStaff))
 	}
 	doc := &Document{Version: 1, Title: Key("appt.cal.new_booking")}
@@ -167,17 +227,55 @@ func (e *env) newBookingWith(f bookingForm, lead ...Component) (*Document, error
 	return doc, nil
 }
 
-// request builds the engine request and the one line of a service.
+// request builds the engine request and the one line of a service. A 0.4
+// service gives a 0.4 line (no segments); an engine-v2 service snapshots its
+// timing on the line (engine.ServiceSegments: own segments, else the
+// duration and buffer).
 func (e *env) request(svc ServiceInfo) (engine.Request, engine.Line) {
 	l := engine.Line{SKU: svc.SKU, Name: svc.Name, Qty: 1, Amount: svc.Price,
 		DurationMin: svc.DurationMin, BufferMin: svc.BufferMin}
+	if isV2(svc.Service) {
+		if segs, err := engine.ServiceSegments(svc.Service); err == nil {
+			end, buf := engine.VisitShape(time.Time{}, segs)
+			l.Segments, l.DurationMin, l.BufferMin = segs, int(end.Sub(time.Time{})/time.Minute), buf
+		}
+	}
 	return engine.Request{Services: []engine.Service{svc.Service}, Lines: []engine.Line{l}}, l
 }
 
-// freeSlots lists the bookable starts of one staff member on a date, ignoring
-// the row a move replaces.
-func (e *env) freeSlots(staffID string, req engine.Request, date engine.Date, ignore string) ([]engine.Slot, error) {
+// searchResources is what a visit with staffID may use: that person alone
+// for a 0.4 service (exactly as 0.4), or that person plus every bookable
+// room, chair or piece of equipment for an engine-v2 service (never another
+// person: the operator chose who).
+func (e *env) searchResources(staffID string, svc engine.Service) ([]engine.Resource, bool) {
 	s, ok := e.staffByID(staffID)
+	if !ok {
+		return nil, false
+	}
+	out := []engine.Resource{s.Resource}
+	if !isV2(svc) {
+		return out, true
+	}
+	for _, o := range e.bookableStaff() {
+		if o.ID != s.ID && o.Kind != engine.ResourcePractitioner && o.Kind != engine.ResourceStaff {
+			out = append(out, o.Resource)
+		}
+	}
+	return out, true
+}
+
+// slotRules is the staff channel's view of the protected blocks of a date
+// for the asked type.
+func (e *env) slotRules(date engine.Date, typ string) (engine.SlotRules, error) {
+	from, to := e.bounds(date)
+	blocks, err := e.protectedBlocks(from, to.Add(24*time.Hour))
+	return engine.SlotRules{Channel: engine.ChannelStaff, Type: typ, Blocks: blocks}, err
+}
+
+// freeSlots lists the bookable visits with one staff member on a date
+// (engine.VisitAvailability), ignoring the row a move replaces.
+func (e *env) freeSlots(staffID string, req engine.Request, date engine.Date, ignore, typ string) ([]engine.VisitSlot, error) {
+	rs, ok := e.searchResources(staffID, req.Services[0])
 	if !ok {
 		return nil, engine.ErrInvalid
 	}
@@ -192,7 +290,59 @@ func (e *env) freeSlots(staffID string, req engine.Request, date engine.Date, ig
 			existing = append(existing, b.Appointment)
 		}
 	}
-	return engine.Availability(e.loc, date, s.Resource, req, existing, e.policy, e.now)
+	rules, err := e.slotRules(date, typ)
+	if err != nil {
+		return nil, err
+	}
+	all, err := engine.VisitAvailability(e.loc, date, rs, req, existing, ignore, rules, e.policy, e.now)
+	if err != nil {
+		return nil, err
+	}
+	// Only the chosen person leads (VisitAvailability may lead with any
+	// candidate of the first requirement).
+	out := all[:0]
+	for _, v := range all {
+		if v.Holds[0].ResourceID == staffID {
+			out = append(out, v)
+		}
+	}
+	return out, nil
+}
+
+// typeOptions lists the shop's appointment types ("" first), none when the
+// store keeps no types.
+func (e *env) typeOptions() []Component {
+	r, ok := e.deps.Store.(SlotRuler)
+	if !ok {
+		return nil
+	}
+	ts, err := r.AppointmentTypes()
+	if err != nil || len(ts) == 0 {
+		return nil
+	}
+	out := []Component{option("", Key("appt.cal.type_none"))}
+	for _, t := range ts {
+		out = append(out, option(t.Code, Lit(e.typeLabel(t.Code))))
+	}
+	return out
+}
+
+func (e *env) findType(code string) (*engine.AppointmentType, error) {
+	if code == "" {
+		return nil, nil
+	}
+	if r, ok := e.deps.Store.(SlotRuler); ok {
+		ts, err := r.AppointmentTypes()
+		if err != nil {
+			return nil, err
+		}
+		for i := range ts {
+			if ts[i].Code == code {
+				return &ts[i], nil
+			}
+		}
+	}
+	return nil, errTypeUnknown
 }
 
 type picked struct {
@@ -200,6 +350,7 @@ type picked struct {
 	svc     ServiceInfo
 	date    engine.Date
 	name    string
+	typ     string
 	moveOld *Booking
 }
 
@@ -227,7 +378,7 @@ func (e *env) pick(a Ask, moveID string) (picked, error) {
 		if !ok {
 			return p, engine.ErrInactiveService
 		}
-		p.svc, p.name = svc, old.FirstName
+		p.svc, p.name, p.typ = svc, old.FirstName, old.Type
 	} else {
 		if p.name, err = CleanName(formStr(a.Form, "first_name"), false); err != nil {
 			return p, err
@@ -239,10 +390,18 @@ func (e *env) pick(a Ask, moveID string) (picked, error) {
 		if !svc.Active {
 			return p, engine.ErrInactiveService
 		}
+		t, err := e.findType(formStr(a.Form, "type"))
+		if err != nil {
+			return p, err
+		}
+		if t != nil {
+			p.typ = t.Code
+			svc.Service = engine.TypedService(svc.Service, *t)
+		}
 		p.svc = svc
 	}
 	s, ok := e.staffByID(formStr(a.Form, "staff"))
-	if !ok || !s.Active || s.ProviderMastered {
+	if !ok || !s.Active || s.ProviderMastered || s.Kind == engine.ResourceRoom || s.Kind == engine.ResourceEquipment {
 		return p, engine.ErrResourceNotEligible
 	}
 	p.staff = s
@@ -258,7 +417,7 @@ func (e *env) pick(a Ask, moveID string) (picked, error) {
 }
 
 func (p picked) formFor(submit string, moveID string) bookingForm {
-	return bookingForm{submit: submit, moveID: moveID, staffID: p.staff.ID, sku: p.svc.SKU, date: p.date, name: p.name}
+	return bookingForm{submit: submit, moveID: moveID, staffID: p.staff.ID, sku: p.svc.SKU, date: p.date, name: p.name, typ: p.typ}
 }
 
 // findTimes is the first step: it validates the choice and shows the free
@@ -269,7 +428,7 @@ func (e *env) findTimes(a Ask, moveID string) (*Document, error) {
 	if err != nil {
 		return e.stepOneError(a, moveID, date, err)
 	}
-	slots, err := e.freeSlots(p.staff.ID, mustReq(e, p), p.date, moveID)
+	slots, err := e.freeSlots(p.staff.ID, mustReq(e, p), p.date, moveID, p.typ)
 	if err != nil {
 		return e.stepOneError(a, moveID, p.date, err)
 	}
@@ -306,6 +465,14 @@ func (e *env) requestFor(p picked) (engine.Request, engine.Line) {
 		}
 		svc.DurationMin = dur
 		svc.BufferMin = p.moveOld.BufferMin
+		// an engine-v2 visit keeps its booked timing too
+		svc.Segments = nil
+		if len(p.moveOld.Lines) == 1 && len(p.moveOld.Lines[0].Segments) > 0 {
+			svc.Segments = p.moveOld.Lines[0].Segments
+		}
+		if len(p.moveOld.Holds) == 0 {
+			svc.Segments, svc.Requires = nil, nil // a 0.4 row moves as a 0.4 row
+		}
 	}
 	return e.request(svc)
 }
@@ -329,7 +496,7 @@ func (e *env) formDoc(moveID string, p picked, f bookingForm, lead ...Component)
 func (e *env) stepOne(a Ask, moveID string, date engine.Date, lead ...Component) (*Document, error) {
 	if moveID == "" {
 		return e.newBookingWith(bookingForm{submit: "find", date: date, staffID: formStr(a.Form, "staff"),
-			sku: formStr(a.Form, "service"), name: formStr(a.Form, "first_name")}, lead...)
+			sku: formStr(a.Form, "service"), name: formStr(a.Form, "first_name"), typ: formStr(a.Form, "type")}, lead...)
 	}
 	return e.moveStart(moveID, date, lead...)
 }
@@ -368,6 +535,70 @@ func (e *env) moveStart(id string, date engine.Date, lead ...Component) (*Docume
 	return e.formDoc(id, p, f, lead...)
 }
 
+// pickSlot finds the posted time option in a fresh search: same start and
+// the same other resources. ok false: the time is gone (taken, or forged).
+func pickSlot(slots []engine.VisitSlot, value string) (engine.VisitSlot, bool) {
+	for _, v := range slots {
+		if slotValue(v) == value {
+			return v, true
+		}
+	}
+	return engine.VisitSlot{}, false
+}
+
+// overridePlan is the visit placed at a time the search did not offer (a
+// manager's double booking with a reason, or a time taken since): the lead
+// plus the resources the post named, else the lowest-id resource of each
+// other requirement, whether free or not (CheckConflict names the clash).
+func (e *env) overridePlan(p picked, req engine.Request, start time.Time, posted string) []engine.Hold {
+	if !isV2(p.svc.Service) {
+		return nil
+	}
+	rs, _ := e.searchResources(p.staff.ID, p.svc.Service)
+	plan := []engine.Resource{rs[0]}
+	segs := req.Lines[0].Segments
+	if len(segs) == 0 {
+		segs, _ = engine.ServiceSegments(p.svc.Service)
+	}
+	if i := strings.IndexByte(posted, '|'); i >= 0 {
+		named := map[string]bool{}
+		for _, id := range strings.Split(posted[i+1:], ",") {
+			named[id] = true
+		}
+		for _, r := range rs[1:] {
+			if named[r.ID] {
+				plan = append(plan, r)
+			}
+		}
+		if len(plan) == len(named)+1 {
+			return engine.PlanHolds(start, segs, plan)
+		}
+		plan = plan[:1]
+	}
+	for _, q := range p.svc.Requires {
+		k := q.Kind
+		if k == engine.ResourceStaff {
+			k = engine.ResourcePractitioner
+		}
+		if k == engine.ResourcePractitioner {
+			continue
+		}
+		var ids []string
+		for _, r := range rs[1:] {
+			if r.Kind == k {
+				ids = append(ids, r.ID)
+			}
+		}
+		sort.Strings(ids)
+		for _, r := range rs[1:] {
+			if len(ids) > 0 && r.ID == ids[0] {
+				plan = append(plan, r)
+			}
+		}
+	}
+	return engine.PlanHolds(start, segs, plan)
+}
+
 // place writes a booking (moveID == "") or the replacement row of a move.
 func (e *env) place(a Ask, moveID string) (*Document, error) {
 	date := e.dateOrToday(a)
@@ -388,7 +619,12 @@ func (e *env) place(a Ask, moveID string) (*Document, error) {
 	if override && formStr(a.Form, "override_time") != "" {
 		start, err = e.localTime(p.date, formStr(a.Form, "override_time"))
 	} else {
-		start, err = time.Parse(time.RFC3339, formStr(a.Form, "time"))
+		v := formStr(a.Form, "time")
+		ts := v
+		if i := strings.IndexByte(v, '|'); i >= 0 {
+			ts = v[:i]
+		}
+		start, err = time.Parse(time.RFC3339, ts)
 		start = start.UTC()
 		if err != nil {
 			err = errTimeInvalid
@@ -400,6 +636,17 @@ func (e *env) place(a Ask, moveID string) (*Document, error) {
 	if err != nil {
 		return e.retry(a, moveID, p, e.errNotice(err))
 	}
+	// The posted option must be in a fresh search (checked after the
+	// conflict check, so a clash is named first, as in 0.4).
+	var slot engine.VisitSlot
+	found := false
+	if !override {
+		slots, err := e.freeSlots(p.staff.ID, req, p.date, moveID, p.typ)
+		if err != nil {
+			return e.retry(a, moveID, p, e.errNotice(err))
+		}
+		slot, found = pickSlot(slots, formStr(a.Form, "time"))
+	}
 	cand := engine.Appointment{
 		ID: e.deps.IDs(), OriginTillID: e.shop.OriginTill, Source: "own", ResourceID: p.staff.ID,
 		Start: start, End: start.Add(time.Duration(line.DurationMin) * time.Minute),
@@ -409,6 +656,19 @@ func (e *env) place(a Ask, moveID string) (*Document, error) {
 		if cand, err = engine.Supersede(p.moveOld.Appointment, start, p.staff.ID, cand.ID, e.deps.IDs); err != nil {
 			return e.dayDocument(e.date(p.moveOld.Start), e.errNotice(err))
 		}
+	}
+	if isV2(req.Services[0]) && (p.moveOld == nil || len(p.moveOld.Holds) > 0) {
+		// The visit holds what the search planned (or, for a manager's
+		// placed double booking, the default plan); the service end and
+		// trailing buffer follow the plan.
+		if found {
+			cand.Holds = slot.Holds
+		} else {
+			pp := p
+			pp.svc.Service = req.Services[0]
+			cand.Holds = e.overridePlan(pp, req, start, formStr(a.Form, "time"))
+		}
+		cand.End, cand.BufferMin = engine.VisitShape(start, cand.Lines[0].Segments)
 	}
 	from, to := e.bounds(e.date(start))
 	to = to.Add(24 * time.Hour) // a late service can run past midnight
@@ -424,18 +684,33 @@ func (e *env) place(a Ask, moveID string) (*Document, error) {
 	if err != nil {
 		return e.conflictDoc(a, moveID, p, res, around, err)
 	}
-	if !override {
-		slots, err := e.freeSlots(p.staff.ID, req, p.date, moveID)
-		if err != nil {
-			return e.retry(a, moveID, p, e.errNotice(err))
-		}
-		if !hasSlot(slots, start) {
-			return e.retry(a, moveID, p, e.errNotice(errSlotTaken))
-		}
+	if !override && !found {
+		return e.retry(a, moveID, p, e.errNotice(errSlotTaken))
+	}
+	// A protected time (ut-docs#8342): the block's own type books it; any
+	// other booking needs a reason, recorded with the actor.
+	rules, err := e.slotRules(e.date(start), p.typ)
+	if err != nil {
+		return nil, err
+	}
+	var pov *engine.Override
+	if r := strings.TrimSpace(formStr(a.Form, "protected_reason")); r != "" {
+		pov = &engine.Override{Reason: r, ActorUserID: actor}
+	}
+	pevs, err := engine.CheckSlotRules(cand, rules, e.now, pov, clockAt{e.now}, e.deps.IDs)
+	switch {
+	case errors.Is(err, engine.ErrProtectedSlot):
+		typ, _ := e.lockedType(rules, cand)
+		return e.retry(a, moveID, p, notice("warn", e.t.lit("appt.cal.protected_need_reason", e.typeLabel(typ))))
+	case errors.Is(err, engine.ErrInvalid) && pov != nil && actor == "":
+		return e.retry(a, moveID, p, e.errNotice(errActorRequired))
+	case err != nil:
+		return e.retry(a, moveID, p, e.errNotice(err))
 	}
 	ev := engine.Event{ID: e.deps.IDs(), AppointmentID: cand.ID, ActorUserID: actor, At: e.now,
 		Kind: engine.KindStateChange, ToState: cand.State}
-	ch := Change{Insert: &Booking{Appointment: cand, FirstName: p.name}, Events: append(res.Events, ev)}
+	events := append(append(res.Events, pevs...), ev)
+	ch := Change{Insert: &Booking{Appointment: cand, FirstName: p.name, Type: p.typ}, Events: events}
 	if p.moveOld != nil {
 		ch.Superseded = p.moveOld.ID
 	}
@@ -452,13 +727,19 @@ func (e *env) place(a Ask, moveID string) (*Document, error) {
 	return e.dayDocument(e.date(start), notice("info", e.t.lit(msg, e.clientName(Booking{FirstName: p.name}), p.staff.Name, e.hm(start))))
 }
 
-func hasSlot(slots []engine.Slot, start time.Time) bool {
-	for _, s := range slots {
-		if s.Start.Equal(start) {
-			return true
+// lockedType names the type of the first block still locked for cand.
+func (e *env) lockedType(rules engine.SlotRules, cand engine.Appointment) (string, bool) {
+	for _, b := range rules.Blocks {
+		if b.Type == rules.Type || !e.now.Before(unlockAt(b)) {
+			continue
+		}
+		for _, h := range engine.HoldsOf(cand) {
+			if h.Segment != engine.SegmentBuffer && h.ResourceID == b.ResourceID && h.Start.Before(b.End) && b.Start.Before(h.End) {
+				return b.Type, true
+			}
 		}
 	}
-	return false
+	return "", false
 }
 
 // localTime reads "HH:MM" as shop wall-clock time on a date. A time the clock
@@ -478,7 +759,7 @@ func (e *env) localTime(d engine.Date, s string) (time.Time, error) {
 
 // retry shows the time step again with a notice, keeping what was chosen.
 func (e *env) retry(a Ask, moveID string, p picked, lead ...Component) (*Document, error) {
-	slots, err := e.freeSlots(p.staff.ID, mustReq(e, p), p.date, moveID)
+	slots, err := e.freeSlots(p.staff.ID, mustReq(e, p), p.date, moveID, p.typ)
 	if err != nil {
 		return e.stepOneError(a, moveID, p.date, err)
 	}

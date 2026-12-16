@@ -191,7 +191,8 @@ func handle(d Deps, ev plugin.Event) (any, error) {
 }
 
 func isCalendar(view string) bool {
-	return view == calendar.ViewDay || view == calendar.ViewToday || view == calendar.ViewTill || view == calendar.ViewBoard
+	return view == calendar.ViewDay || view == calendar.ViewToday || view == calendar.ViewTill || view == calendar.ViewBoard ||
+		view == calendar.ViewWaitlist
 }
 
 // shopName adapts the host's shop name for the board title: an error (the

@@ -119,3 +119,27 @@ func TestWaitlist_MatchOrder(t *testing.T) {
 	}
 	_ = time.Minute
 }
+
+// Review 2026-12-16 finding 2: one person holds at most one open offer, so
+// two freed times are never both offered (and booked) to the same person.
+func TestWaitlist_OneOpenOfferPerPerson(t *testing.T) {
+	slot, entries := waitSetup(t)
+	ids := counterIDs("o")
+	other := slot
+	other.ID = "cancelled-2"
+	offers, made := AdvanceWaitlist(slot, entries, nil, jan14(t, 10, 0), 15, ids)
+	if made == nil || made.EntryID != "first" {
+		t.Fatalf("%+v", made)
+	}
+	offers, made = AdvanceWaitlist(other, entries, offers, jan14(t, 10, 1), 15, ids)
+	if made == nil || made.EntryID != "second" {
+		t.Fatalf("second slot went to %+v, want the next person", made)
+	}
+	// once the first offer expired, "first" may be offered again elsewhere
+	third := slot
+	third.ID = "cancelled-3"
+	offers, made = AdvanceWaitlist(third, entries, offers, jan14(t, 10, 15), 15, ids)
+	if made == nil || made.EntryID != "first" {
+		t.Fatalf("after expiry: %+v (%+v)", made, offers)
+	}
+}

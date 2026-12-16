@@ -63,13 +63,17 @@ func (e *env) timeOffText(s Staff, from, to time.Time) string {
 
 // navigation is the date strip and the "new booking" entry.
 func (e *env) navigation(d engine.Date) []Component {
-	return []Component{
+	out := []Component{
 		heading(Lit(e.dateLabel(d))),
 		button("day_"+compactDate(addDays(d, -1)), Key("appt.cal.prev_day"), "secondary"),
 		button("today", Key("appt.cal.today"), "secondary"),
 		button("day_"+compactDate(addDays(d, 1)), Key("appt.cal.next_day"), "secondary"),
 		button("new", Key("appt.cal.new_booking"), "primary"),
 	}
+	if _, ok := e.waitlister(); ok {
+		out = append(out, button("wl_show", Key("appt.cal.wl_title"), "secondary"))
+	}
+	return out
 }
 
 // dayDocument draws one civil day: a table per staff member, the buttons to

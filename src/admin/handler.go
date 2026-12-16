@@ -165,6 +165,12 @@ func (h *Handler) HandleAction(ctx context.Context, req ActionRequest) (Response
 		err = h.Repo.DeleteTimeOff(ctx, f.str("entry"))
 	case ActSaveSettings:
 		err = h.saveSettings(ctx, f)
+	case ActSaveType:
+		err = h.saveType(ctx, f)
+	case ActAddBlock:
+		err = h.addBlock(ctx, f)
+	case ActRemoveBlock:
+		err = h.Repo.DeleteBlock(ctx, f.str("entry"))
 	default:
 		return h.answer(ctx, req.View, req.Locale, "", errors.New("unknown"), "appointments.admin.error.unknown")
 	}
@@ -296,6 +302,9 @@ func (h *Handler) saveService(ctx context.Context, f formValues) error {
 		return err
 	}
 	svc := engine.Service{SKU: sku, DurationMin: dur, BufferMin: buf, All: f.flag("all_resources"), Active: f.flag("active")}
+	if err := serviceTiming(f, &svc); err != nil {
+		return err
+	}
 	if !svc.All {
 		rs, err := h.Repo.Resources(ctx)
 		if err != nil {
@@ -405,6 +414,25 @@ func (h *Handler) saveSettings(ctx context.Context, f formValues) error {
 	}
 	if v := f.str("board_names"); v != "" {
 		cur.BoardNames = v
+	}
+	// engine v2 fields (0.6.0); an older form without them keeps the stored
+	// values
+	if _, ok := f.m["online_lead_min"]; ok {
+		for _, p := range []struct {
+			field string
+			dst   *int
+		}{
+			{"online_lead_min", &cur.Online.LeadMin}, {"online_horizon_days", &cur.Online.HorizonDays},
+			{"board_refresh_s", &cur.BoardRefreshS}, {"offer_ttl_min", &cur.OfferTTLMin},
+		} {
+			n, err := f.intv(p.field)
+			if err != nil {
+				return err
+			}
+			*p.dst = n
+		}
+		cur.Online.AutoConfirm = f.flag("online_auto_confirm")
+		cur.Online.NewPersonsOnline = f.flag("online_new_persons")
 	}
 	return h.Repo.SaveSettings(ctx, cur)
 }

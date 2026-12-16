@@ -107,16 +107,21 @@ func MatchingEntries(s FreedSlot, entries []WaitEntry) []WaitEntry {
 // AdvanceWaitlist moves a freed slot's offers on at now: open offers past
 // their expiry become expired; then, unless an offer is accepted or still
 // open, or the slot has started, the first matching entry not yet offered
-// this slot gets a new open offer for ttlMin minutes. It returns the updated
+// this slot and not holding a live open offer for another slot (one person,
+// one open offer) gets a new open offer for ttlMin minutes. It returns the updated
 // offers (a copy) and the new offer, if any.
 func AdvanceWaitlist(s FreedSlot, entries []WaitEntry, offers []Offer, now time.Time,
 	ttlMin int, ids IDGen) ([]Offer, *Offer) {
 	out := append([]Offer(nil), offers...)
 	offered := map[string]bool{}
+	holding := map[string]bool{} // entries with a live open offer elsewhere
 	busy := false
 	for i := range out {
 		o := &out[i]
 		if o.SlotID != s.ID {
+			if o.State == OfferOpen && now.Before(o.ExpiresAt) {
+				holding[o.EntryID] = true
+			}
 			continue
 		}
 		if o.State == OfferOpen && !now.Before(o.ExpiresAt) {
@@ -129,7 +134,7 @@ func AdvanceWaitlist(s FreedSlot, entries []WaitEntry, offers []Offer, now time.
 		return out, nil
 	}
 	for _, e := range MatchingEntries(s, entries) {
-		if offered[e.ID] {
+		if offered[e.ID] || holding[e.ID] {
 			continue
 		}
 		o := Offer{ID: ids(), EntryID: e.ID, SlotID: s.ID, At: now, ExpiresAt: now.Add(minutes(ttlMin)), State: OfferOpen}

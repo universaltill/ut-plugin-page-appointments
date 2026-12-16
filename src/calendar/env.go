@@ -27,6 +27,8 @@ type env struct {
 	// pack and mode are the shop's display settings (DisplayPrefs).
 	pack labels.Pack
 	mode board.Mode
+	// refreshS is the board's redraw timer (Prefs.BoardRefreshS).
+	refreshS int
 }
 
 func (d Deps) load(a Ask) (*env, error) {
@@ -65,7 +67,7 @@ func (d Deps) load(a Ask) (*env, error) {
 	}
 	return &env{deps: d, shop: shop, loc: loc, staff: staff, services: svcs, policy: pol,
 		t: tr{locale: loc2}, now: a.Now.UTC(), op: a.Operator, viewName: a.View,
-		pack: labels.Get(prefs.LabelPack), mode: board.ParseMode(prefs.BoardNames)}, nil
+		pack: labels.Get(prefs.LabelPack), mode: board.ParseMode(prefs.BoardNames), refreshS: prefs.BoardRefreshS}, nil
 }
 
 func (e *env) date(t time.Time) engine.Date {

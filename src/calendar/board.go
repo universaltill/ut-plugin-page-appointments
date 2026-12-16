@@ -45,6 +45,8 @@ type QueueCaller interface {
 type Prefs struct {
 	LabelPack  string
 	BoardNames string
+	// BoardRefreshS is the board's redraw timer (0 = off).
+	BoardRefreshS int
 }
 
 // DisplayPrefs is implemented by a Store that reads the display settings. A
@@ -364,7 +366,11 @@ func (e *env) boardDocument() (*Document, error) {
 	}
 	cs = append(cs, para(e.t.lit("appt.cal.board_updated", e.hm(e.now))),
 		button("board_refresh", Key("appt.cal.board_refresh"), "secondary"))
-	return &Document{Version: 1, Title: title, Components: cs}, nil
+	doc := &Document{Version: 1, Title: title, Components: cs}
+	if n := e.refreshS; n >= minRefreshS && n <= maxRefreshS {
+		doc.Refresh = &Refresh{EverySeconds: n}
+	}
+	return doc, nil
 }
 
 func (e *env) waitText(w *int) string {

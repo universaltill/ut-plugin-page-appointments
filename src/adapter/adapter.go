@@ -139,7 +139,7 @@ func (s *Store) Services() ([]calendar.ServiceInfo, error) {
 }
 
 func toCalendar(b store.Booking) calendar.Booking {
-	return calendar.Booking{Appointment: b.Appointment, FirstName: b.FirstName}
+	return calendar.Booking{Appointment: b.Appointment, FirstName: b.FirstName, Type: b.Type}
 }
 
 // Bookings returns the current (never superseded) rows overlapping [from, to).
@@ -196,7 +196,7 @@ func (s *Store) Commit(ch calendar.Change) error {
 	ctx := s.ctx()
 	switch {
 	case ch.Insert != nil:
-		b := store.Booking{Appointment: ch.Insert.Appointment, FirstName: ch.Insert.FirstName}
+		b := store.Booking{Appointment: ch.Insert.Appointment, FirstName: ch.Insert.FirstName, Type: ch.Insert.Type}
 		if ch.Superseded != "" {
 			if b.SupersedesID == "" {
 				b.SupersedesID = ch.Superseded
@@ -272,5 +272,5 @@ func (s *Store) Display() (calendar.Prefs, error) {
 	if err != nil {
 		return calendar.Prefs{}, err
 	}
-	return calendar.Prefs{LabelPack: set.LabelPack, BoardNames: set.BoardNames}, nil
+	return calendar.Prefs{LabelPack: set.LabelPack, BoardNames: set.BoardNames, BoardRefreshS: set.BoardRefreshS}, nil
 }

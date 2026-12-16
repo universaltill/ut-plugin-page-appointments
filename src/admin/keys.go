@@ -7,6 +7,8 @@ const (
 	ViewHours     = "appointments.hours"
 	ViewTimeOff   = "appointments.timeoff"
 	ViewSettings  = "appointments.settings"
+	// ViewTypes is appointment types and protected times (ut-docs#8342).
+	ViewTypes = "appointments.types"
 )
 
 // Actions.
@@ -20,6 +22,9 @@ const (
 	ActAddTimeOff    = "add_time_off"
 	ActRemoveTimeOff = "remove_time_off"
 	ActSaveSettings  = "save_settings"
+	ActSaveType      = "save_type"
+	ActAddBlock      = "add_block"
+	ActRemoveBlock   = "remove_block"
 )
 
 // KeyOverrideReasonHint is the hint under the conflict-override reason field
@@ -33,4 +38,5 @@ const (
 	kTitleHours     = "appointments.admin.hours.title"
 	kTitleTimeOff   = "appointments.admin.timeoff.title"
 	kTitleSettings  = "appointments.admin.settings.title"
+	kTitleTypes     = "appointments.admin.types.title"
 )
