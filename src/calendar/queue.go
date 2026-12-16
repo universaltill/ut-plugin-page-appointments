@@ -20,12 +20,34 @@ func ceilMinute(t time.Time) time.Time {
 	return r
 }
 
+// servesWalkIns reports whether a resource can be "who" serves a walk-in: a
+// person, or a 0.4 chair. A room or a piece of equipment never serves anyone
+// (hand test 2026-12-16: a walk-in was estimated on the "Colour room").
+func servesWalkIns(s Staff) bool {
+	return s.Kind != engine.ResourceRoom && s.Kind != engine.ResourceEquipment && s.Kind != "other"
+}
+
 func (e *env) resources() []engine.Resource {
 	out := make([]engine.Resource, 0, len(e.staff))
 	for _, s := range e.staff {
-		out = append(out, s.Resource)
+		if servesWalkIns(s) {
+			out = append(out, s.Resource)
+		}
 	}
 	return out
+}
+
+// scoped narrows a walk-in for "anyone" to the people who do its service
+// (the service's own list unless every resource is eligible).
+func (e *env) scoped(w Queued) engine.Walkin {
+	wk := w.Walkin
+	if len(wk.ResourceIDs) > 0 {
+		return wk
+	}
+	if svc, ok := e.serviceBySKU(w.ServiceSKU); ok && !svc.All && len(svc.ResourceIDs) > 0 {
+		wk.ResourceIDs = append([]string(nil), svc.ResourceIDs...)
+	}
+	return wk
 }
 
 // orderedQueue returns the queue in arrival order with the engine walk-ins
@@ -65,8 +87,9 @@ func (e *env) estimates(q []Queued) ([]engine.Estimate, error) {
 	out := make([]engine.Estimate, len(q))
 	var ahead []engine.Walkin
 	for i, w := range q {
-		out[i] = engine.EstimateNearestFree(e.loc, res, existing, ahead, w.Walkin, e.policy, e.now)
-		ahead = append(ahead, w.Walkin)
+		wk := e.scoped(w)
+		out[i] = engine.EstimateNearestFree(e.loc, res, existing, ahead, wk, e.policy, e.now)
+		ahead = append(ahead, wk)
 	}
 	return out, nil
 }
@@ -174,7 +197,7 @@ func (e *env) queueForm() Component {
 	}
 	chairs := []Component{option(anyStaff, e.word(labels.AnyResource))}
 	for _, s := range e.staff {
-		if s.Active {
+		if s.Active && servesWalkIns(s) {
 			chairs = append(chairs, option(s.ID, Lit(s.Name)))
 		}
 	}
@@ -206,7 +229,7 @@ func (e *env) queueAdd(a Ask) (*Document, error) {
 	}
 	var ids []string
 	if sid := formStr(a.Form, "staff"); sid != "" && sid != anyStaff {
-		if s, ok := e.staffByID(sid); !ok || !s.Active {
+		if s, ok := e.staffByID(sid); !ok || !s.Active || !servesWalkIns(s) {
 			return e.dayDocument(e.today(), e.errNotice(engine.ErrInvalid))
 		}
 		ids = []string{sid}

@@ -238,7 +238,12 @@ func (e *env) do(a Ask, v verb, b Booking) (*Document, error) {
 		// the waiting-list page; staff call the person). The cancel is
 		// already saved: a waiting-list failure never reports it as failed;
 		// the next look at the waiting list moves the offers on.
-		_ = e.advanceWaitlist()
+		if e.advanceWaitlist() == nil {
+			if name, ok := e.offeredTo(b.ID); ok {
+				// the day page carries the Waiting list button right below
+				return e.dayDocument(day, msg, notice("info", e.t.lit("appt.cal.wl_offered_on_cancel", name)))
+			}
+		}
 	}
 	return e.dayDocument(day, msg)
 }

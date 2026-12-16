@@ -373,3 +373,24 @@ func TestWaitlist_AcceptAftermath(t *testing.T) {
 		t.Fatalf("stuck accepted offer not released: %+v", w.offers)
 	}
 }
+
+// Hand test 2026-12-16: after a cancel the day page said only "Client cancels
+// done"; the offer sat unseen on another page. The cancel now says who the
+// freed time is offered to, and only when an offer was made.
+func TestWaitlist_CancelSaysWhoIsOffered(t *testing.T) {
+	w := newWaitFake(t)
+	d := v2Deps(w.rulerStore)
+	d.Store = w
+	addWaiting(t, d, jan14(t, 9, 0), "Maya", "")
+	w.add(t, "a15", "st1", engine.Booked, jan14(t, 15, 0), 30, "Old")
+	doc := run(t, d, ask("do_cancelc_a15", jan14(t, 10, 0), cashier, nil)).Document
+	has(t, doc, "done for")
+	has(t, doc, "The freed time is offered to Maya (waiting list): call them, then accept or decline on the Waiting list page.")
+	if !hasAction(doc, "wl_show") {
+		t.Fatal("no Waiting list button next to the offer")
+	}
+	// nobody fits the next cancel: no offer line
+	w.add(t, "b16", "st1", engine.Booked, jan14(t, 16, 0), 30, "Two")
+	doc = run(t, d, ask("do_cancelc_b16", jan14(t, 10, 1), cashier, nil)).Document
+	lacks(t, doc, "The freed time is offered")
+}

@@ -119,6 +119,9 @@ func TestVisitForm_OffersRoomAndGap_ThenSavesHolds(t *testing.T) {
 	// A stale or forged post naming the busy room is refused, naming the clash.
 	forged := run(t, d, ask("create", now, cashier, createForm("st2", "tint", "2026-01-14", "Cy", iso(jan14(t, 9, 0))+"|rm1"))).Document
 	has(t, forged, "That time overlaps: 09:00-10:15 Sam.")
+	// ...and says why: the person is free, the room is not (hand test 2026-12-16).
+	has(t, forged, "The room is taken at that time.")
+	lacks(t, forged, "The person serving is busy at that time.")
 	// A post naming a room that does not exist is "no longer free", never booked.
 	odd := run(t, d, ask("create", now, cashier, createForm("st2", "tint", "2026-01-14", "Cy", iso(jan14(t, 11, 0))+"|nope"))).Document
 	has(t, odd, "That time is no longer free")

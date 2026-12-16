@@ -775,6 +775,7 @@ func (e *env) conflictDoc(a Ask, moveID string, p picked, res engine.WriteResult
 	switch {
 	case errors.Is(err, engine.ErrConflict), errors.Is(err, engine.ErrOverrideNotAllowed):
 		lead := []Component{notice("error", e.t.lit("appt.cal.overlap", e.overlapNames(res.ConflictingIDs, around)))}
+		lead = append(lead, e.reasonNotices(res.Reasons)...)
 		if errors.Is(err, engine.ErrOverrideNotAllowed) {
 			lead = append(lead, e.errNotice(err))
 		}
@@ -787,6 +788,28 @@ func (e *env) conflictDoc(a Ask, moveID string, p picked, res engine.WriteResult
 		return e.retry(a, moveID, p, lead...)
 	}
 	return nil, err
+}
+
+// reasonKeys are the clash reasons (engine.WriteResult.Reasons) the operator
+// is told about: which kind of thing is taken. A 0.4 "conflict" says no more
+// than the overlap line already does.
+var reasonKeys = map[string]string{
+	"practitioner_busy": "appt.cal.reason.practitioner_busy",
+	"room_busy":         "appt.cal.reason.room_busy",
+	"chair_busy":        "appt.cal.reason.chair_busy",
+	"equipment_busy":    "appt.cal.reason.equipment_busy",
+}
+
+// reasonNotices says why a write was refused, one line per kind taken (the
+// person may be free while the room is not: hand test 2026-12-16).
+func (e *env) reasonNotices(reasons []string) []Component {
+	var out []Component
+	for _, r := range reasons {
+		if k, ok := reasonKeys[r]; ok {
+			out = append(out, notice("error", e.t.lit(k)))
+		}
+	}
+	return out
 }
 
 func (e *env) overlapNames(ids []string, around []Booking) string {

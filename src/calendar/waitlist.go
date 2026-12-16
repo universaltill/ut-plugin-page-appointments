@@ -74,6 +74,37 @@ func (e *env) stillFree(b Booking) (bool, error) {
 // (engine.AdvanceWaitlist): expired offers close, and a time with no open or
 // accepted offer goes to the next person who fits. A refusal by the store
 // (another event wrote first) is left for the next look.
+// offeredTo is the first name of the person holding the open offer of the
+// freed time slotID, if any (shown right after the cancel that freed it).
+func (e *env) offeredTo(slotID string) (string, bool) {
+	w, ok := e.waitlister()
+	if !ok {
+		return "", false
+	}
+	offers, err := w.Offers()
+	if err != nil {
+		return "", false
+	}
+	entries, err := w.Waitlist(e.now)
+	if err != nil {
+		return "", false
+	}
+	for _, o := range offers {
+		if o.SlotID != slotID || o.State != engine.OfferOpen {
+			continue
+		}
+		for _, x := range entries {
+			if x.ID == o.EntryID {
+				if x.FirstName == "" {
+					return e.t.s("appt.cal.walkin_client"), true
+				}
+				return x.FirstName, true
+			}
+		}
+	}
+	return "", false
+}
+
 func (e *env) advanceWaitlist() error {
 	w, ok := e.waitlister()
 	if !ok {
