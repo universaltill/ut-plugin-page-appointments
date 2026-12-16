@@ -40,6 +40,19 @@ published until ADR-0221 is accepted and the owner enables publishing.
   and do not publish this version until core has an overlay-only page entry
   (ut-docs#7487). The hook also means the till starts this plugin on every
   completed sale, switch on or off (it returns at once when off).
+- Engine v2 (ut-docs#8341, #8342; pure, `src/engine`, no store yet): service
+  segments (active / processing / buffer; the catalogue item duration #8298
+  as the default), several resources per visit (practitioner, room, chair,
+  equipment) with `room_busy`-style reasons, breaks and rotating weeks,
+  appointment types, protected blocks (locked until 24 h before), online
+  rules, the waitlist offer flow, and `Merge`, the idempotent, order-free
+  apply of a batch (property and fuzz tests: own bookings never overlap).
+  Shared vectors: `src/engine/testdata/vectors_v2.json` (`-update` to
+  regenerate). The day view shows processing gaps, lists a visit under every
+  resource it holds, cuts breaks out of the hours line and marks protected
+  times when the store offers them (`calendar.SlotRuler`). Storage of
+  segments, holds, blocks and the waitlist waits for `appointment-v2`
+  (ut-docs#8354).
 - Not yet: provider calendars, deposits, reminders, phone requests from a
   replica (#7121), `min_pos_version` (set at release to the first stable till
   with ut-docs#7206 and universal-till#2811).

@@ -107,8 +107,13 @@ func slotsFor(loc *time.Location, day Date, res Resource, dur, buf int,
 	}
 	var holds []span
 	for _, a := range existing {
-		if a.ResourceID == res.ID && a.State.Holds() {
-			holds = append(holds, span{a.Start, a.holdEnd()})
+		if !a.State.Holds() {
+			continue
+		}
+		for _, h := range HoldsOf(a) {
+			if h.ResourceID == res.ID {
+				holds = append(holds, span{h.Start, h.End})
+			}
 		}
 	}
 	for _, w := range windowsOn(loc, day, res) {
