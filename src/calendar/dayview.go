@@ -33,9 +33,8 @@ func (e *env) stateLabel(b Booking) string {
 }
 
 func (e *env) hoursText(s Staff, d engine.Date) string {
-	wd := time.Date(d.Y, d.M, d.D, 12, 0, 0, 0, time.UTC).Weekday()
-	ws := append([]engine.Window(nil), s.WorkingHours[wd]...)
-	sort.Slice(ws, func(i, j int) bool { return ws[i].StartMin < ws[j].StartMin })
+	// WindowsFor applies the rota week and cuts the breaks out (ut-docs#8341).
+	ws := engine.WindowsFor(s.Resource, d)
 	if len(ws) == 0 {
 		return e.t.s("appt.cal.not_working")
 	}
@@ -105,7 +104,13 @@ func (e *env) dayDocument(d engine.Date, lead ...Component) (*Document, error) {
 	skipped := 0
 	hasBooking := map[string]bool{}
 	for _, b := range bs {
-		hasBooking[b.ResourceID] = true
+		for _, h := range engine.HoldsOf(b.Appointment) {
+			hasBooking[h.ResourceID] = true
+		}
+	}
+	blocks, err := e.protectedBlocks(from, to)
+	if err != nil {
+		return nil, err
 	}
 	for _, s := range staff {
 		// An inactive staff member is drawn only when bookings still sit on
@@ -121,10 +126,17 @@ func (e *env) dayDocument(d engine.Date, lead ...Component) (*Document, error) {
 		if off := e.timeOffText(s, from, to); off != "" {
 			doc.Components = append(doc.Components, notice("info", Lit(off)))
 		}
+		for _, b := range blocks {
+			if b.ResourceID == s.ID {
+				doc.Components = append(doc.Components, notice("info", Lit(e.blockText(b))))
+			}
+		}
 		var rows [][]any
 		var mine []Booking
 		for _, b := range bs {
-			if b.ResourceID == s.ID {
+			// A visit is listed under every resource it holds: a room's
+			// table shows the visits in that room (engine v2).
+			if engine.HoldsResource(b.Appointment, s.ID) {
 				mine = append(mine, b)
 			}
 		}
@@ -137,7 +149,7 @@ func (e *env) dayDocument(d engine.Date, lead ...Component) (*Document, error) {
 			if dbl[b.ID] {
 				status += " (" + e.t.s("appt.cal.tag.overlap") + ")"
 			}
-			rows = append(rows, []any{e.span(b), e.clientName(b), e.serviceNames(b), status})
+			rows = append(rows, []any{e.timeCell(b), e.clientName(b), e.serviceNames(b), status})
 		}
 		doc.Components = append(doc.Components, table(
 			[]Component{Key("appt.cal.col_time"), Key("appt.cal.col_client"), Key("appt.cal.col_service"), Key("appt.cal.col_status")},

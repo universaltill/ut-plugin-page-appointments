@@ -78,11 +78,16 @@ func EstimateNearestFree(loc *time.Location, resources []Resource, existing []Ap
 		if !a.State.Holds() {
 			continue
 		}
-		end := a.holdEnd()
-		if a.State == InService && !end.After(now) {
-			end = now.Add(minutes(p.OverrunMin))
+		overrun := a.State == InService && !a.holdEnd().After(now)
+		for _, h := range HoldsOf(a) {
+			end := h.End
+			// A visit running past its planned end holds every resource it
+			// still holds at that end until now + OverrunMin.
+			if overrun && end.Equal(a.holdEnd()) {
+				end = now.Add(minutes(p.OverrunMin))
+			}
+			holds = append(holds, resHold{h.ResourceID, span{h.Start, end}})
 		}
-		holds = append(holds, resHold{a.ResourceID, span{a.Start, end}})
 	}
 	for _, w := range OrderQueue(queueAhead) {
 		if resID, start, ok := earliest(loc, resources, holds, w, now); ok {
