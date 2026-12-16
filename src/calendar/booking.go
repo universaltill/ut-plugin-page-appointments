@@ -78,12 +78,19 @@ func (e *env) slotOptions(slots []engine.Slot) ([]Component, bool) {
 	if len(slots) > maxOptions {
 		slots, cut = slots[:maxOptions], true
 	}
+	marks := map[time.Time]string{}
+	if len(slots) > 0 {
+		marks = e.slotMarks(slots[0].ResourceID, slots)
+	}
 	out := make([]Component, len(slots))
 	for i, s := range slots {
 		label := e.hm(s.Start)
 		if count[label] > 1 {
 			zone, _ := s.Start.In(e.loc).Zone()
 			label += " " + zone
+		}
+		if m := marks[s.Start]; m != "" {
+			label += " (" + m + ")"
 		}
 		out[i] = option(s.Start.UTC().Format(time.RFC3339), Lit(label))
 	}

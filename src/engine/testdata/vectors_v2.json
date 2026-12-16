@@ -1,0 +1,2951 @@
+[
+ {
+  "name": "processing_gap_second_client",
+  "input": {
+   "zone": "Europe/London",
+   "day": {
+    "Y": 2026,
+    "M": 1,
+    "D": 14
+   },
+   "now": "2026-01-14T08:00:00Z",
+   "resources": [
+    {
+     "ID": "p1",
+     "Kind": "practitioner",
+     "Active": true,
+     "WorkingHours": {
+      "0": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "1": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "2": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "3": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "4": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "5": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "6": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ]
+     },
+     "TimeOff": null
+    },
+    {
+     "ID": "c1",
+     "Kind": "chair",
+     "Active": true,
+     "WorkingHours": {
+      "0": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "1": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "2": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "3": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "4": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "5": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "6": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ]
+     },
+     "TimeOff": null
+    },
+    {
+     "ID": "c2",
+     "Kind": "chair",
+     "Active": true,
+     "WorkingHours": {
+      "0": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "1": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "2": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "3": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "4": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "5": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "6": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ]
+     },
+     "TimeOff": null
+    }
+   ],
+   "request": {
+    "Services": [
+     {
+      "SKU": "v",
+      "DurationMin": 0,
+      "BufferMin": 0,
+      "ResourceIDs": null,
+      "All": true,
+      "Active": true,
+      "Segments": [
+       {
+        "kind": "active",
+        "min": 30
+       }
+      ],
+      "Requires": [
+       {
+        "kind": "practitioner"
+       },
+       {
+        "kind": "chair"
+       }
+      ]
+     }
+    ],
+    "Lines": [
+     {
+      "SKU": "v",
+      "Name": "V",
+      "Qty": 1,
+      "Amount": 1000,
+      "DurationMin": 30,
+      "BufferMin": 0,
+      "Segments": [
+       {
+        "kind": "active",
+        "min": 30
+       }
+      ]
+     }
+    ]
+   },
+   "existing": [
+    {
+     "ID": "colour",
+     "OriginTillID": "",
+     "Source": "own",
+     "ResourceID": "p1",
+     "Start": "2026-01-14T09:00:00Z",
+     "End": "2026-01-14T10:15:00Z",
+     "BufferMin": 0,
+     "State": "booked",
+     "Lines": null,
+     "WalkIn": false,
+     "Deposit": 0,
+     "SaleRef": "",
+     "LateCancel": false,
+     "SupersedesID": "",
+     "CreatedAt": "0001-01-01T00:00:00Z",
+     "Holds": [
+      {
+       "resource_id": "p1",
+       "kind": "practitioner",
+       "segment": "active",
+       "start": "2026-01-14T09:00:00Z",
+       "end": "2026-01-14T09:30:00Z"
+      },
+      {
+       "resource_id": "p1",
+       "kind": "practitioner",
+       "segment": "active",
+       "start": "2026-01-14T10:00:00Z",
+       "end": "2026-01-14T10:15:00Z"
+      },
+      {
+       "resource_id": "c1",
+       "kind": "chair",
+       "segment": "active",
+       "start": "2026-01-14T09:00:00Z",
+       "end": "2026-01-14T09:30:00Z"
+      },
+      {
+       "resource_id": "c1",
+       "kind": "chair",
+       "segment": "processing",
+       "start": "2026-01-14T09:30:00Z",
+       "end": "2026-01-14T10:00:00Z"
+      },
+      {
+       "resource_id": "c1",
+       "kind": "chair",
+       "segment": "active",
+       "start": "2026-01-14T10:00:00Z",
+       "end": "2026-01-14T10:15:00Z"
+      }
+     ]
+    }
+   ],
+   "rules": {
+    "online": {
+     "lead_min": 0,
+     "horizon_days": 0,
+     "auto_confirm": false,
+     "new_persons_online": false
+    }
+   },
+   "policy": {
+    "SlotStepMin": 15,
+    "NoShowGraceMin": 15,
+    "LateCancelHours": 24,
+    "AllowDoubleBooking": false,
+    "OverrunMin": 5
+   }
+  },
+  "want": [
+   {
+    "start": "2026-01-14T09:30:00Z",
+    "resources": [
+     "p1",
+     "c2"
+    ]
+   },
+   {
+    "start": "2026-01-14T10:15:00Z",
+    "resources": [
+     "p1",
+     "c1"
+    ]
+   },
+   {
+    "start": "2026-01-14T10:30:00Z",
+    "resources": [
+     "p1",
+     "c1"
+    ]
+   },
+   {
+    "start": "2026-01-14T10:45:00Z",
+    "resources": [
+     "p1",
+     "c1"
+    ]
+   },
+   {
+    "start": "2026-01-14T11:00:00Z",
+    "resources": [
+     "p1",
+     "c1"
+    ]
+   },
+   {
+    "start": "2026-01-14T11:15:00Z",
+    "resources": [
+     "p1",
+     "c1"
+    ]
+   },
+   {
+    "start": "2026-01-14T11:30:00Z",
+    "resources": [
+     "p1",
+     "c1"
+    ]
+   },
+   {
+    "start": "2026-01-14T11:45:00Z",
+    "resources": [
+     "p1",
+     "c1"
+    ]
+   },
+   {
+    "start": "2026-01-14T12:00:00Z",
+    "resources": [
+     "p1",
+     "c1"
+    ]
+   },
+   {
+    "start": "2026-01-14T12:15:00Z",
+    "resources": [
+     "p1",
+     "c1"
+    ]
+   },
+   {
+    "start": "2026-01-14T12:30:00Z",
+    "resources": [
+     "p1",
+     "c1"
+    ]
+   },
+   {
+    "start": "2026-01-14T12:45:00Z",
+    "resources": [
+     "p1",
+     "c1"
+    ]
+   },
+   {
+    "start": "2026-01-14T13:00:00Z",
+    "resources": [
+     "p1",
+     "c1"
+    ]
+   },
+   {
+    "start": "2026-01-14T13:15:00Z",
+    "resources": [
+     "p1",
+     "c1"
+    ]
+   },
+   {
+    "start": "2026-01-14T13:30:00Z",
+    "resources": [
+     "p1",
+     "c1"
+    ]
+   },
+   {
+    "start": "2026-01-14T13:45:00Z",
+    "resources": [
+     "p1",
+     "c1"
+    ]
+   },
+   {
+    "start": "2026-01-14T14:00:00Z",
+    "resources": [
+     "p1",
+     "c1"
+    ]
+   },
+   {
+    "start": "2026-01-14T14:15:00Z",
+    "resources": [
+     "p1",
+     "c1"
+    ]
+   },
+   {
+    "start": "2026-01-14T14:30:00Z",
+    "resources": [
+     "p1",
+     "c1"
+    ]
+   },
+   {
+    "start": "2026-01-14T14:45:00Z",
+    "resources": [
+     "p1",
+     "c1"
+    ]
+   },
+   {
+    "start": "2026-01-14T15:00:00Z",
+    "resources": [
+     "p1",
+     "c1"
+    ]
+   },
+   {
+    "start": "2026-01-14T15:15:00Z",
+    "resources": [
+     "p1",
+     "c1"
+    ]
+   },
+   {
+    "start": "2026-01-14T15:30:00Z",
+    "resources": [
+     "p1",
+     "c1"
+    ]
+   },
+   {
+    "start": "2026-01-14T15:45:00Z",
+    "resources": [
+     "p1",
+     "c1"
+    ]
+   },
+   {
+    "start": "2026-01-14T16:00:00Z",
+    "resources": [
+     "p1",
+     "c1"
+    ]
+   },
+   {
+    "start": "2026-01-14T16:15:00Z",
+    "resources": [
+     "p1",
+     "c1"
+    ]
+   },
+   {
+    "start": "2026-01-14T16:30:00Z",
+    "resources": [
+     "p1",
+     "c1"
+    ]
+   }
+  ]
+ },
+ {
+  "name": "two_practitioners_one_room",
+  "input": {
+   "zone": "Europe/London",
+   "day": {
+    "Y": 2026,
+    "M": 1,
+    "D": 14
+   },
+   "now": "2026-01-14T08:00:00Z",
+   "resources": [
+    {
+     "ID": "d1",
+     "Kind": "practitioner",
+     "Active": true,
+     "WorkingHours": {
+      "0": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "1": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "2": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "3": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "4": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "5": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "6": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ]
+     },
+     "TimeOff": null
+    },
+    {
+     "ID": "d2",
+     "Kind": "practitioner",
+     "Active": true,
+     "WorkingHours": {
+      "0": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "1": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "2": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "3": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "4": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "5": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "6": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ]
+     },
+     "TimeOff": null
+    },
+    {
+     "ID": "r1",
+     "Kind": "room",
+     "Active": true,
+     "WorkingHours": {
+      "0": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "1": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "2": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "3": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "4": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "5": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "6": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ]
+     },
+     "TimeOff": null
+    }
+   ],
+   "request": {
+    "Services": [
+     {
+      "SKU": "v",
+      "DurationMin": 0,
+      "BufferMin": 0,
+      "ResourceIDs": null,
+      "All": true,
+      "Active": true,
+      "Segments": [
+       {
+        "kind": "active",
+        "min": 30
+       }
+      ],
+      "Requires": [
+       {
+        "kind": "practitioner"
+       },
+       {
+        "kind": "room"
+       }
+      ]
+     }
+    ],
+    "Lines": [
+     {
+      "SKU": "v",
+      "Name": "V",
+      "Qty": 1,
+      "Amount": 1000,
+      "DurationMin": 30,
+      "BufferMin": 0,
+      "Segments": [
+       {
+        "kind": "active",
+        "min": 30
+       }
+      ]
+     }
+    ]
+   },
+   "existing": [
+    {
+     "ID": "first",
+     "OriginTillID": "",
+     "Source": "own",
+     "ResourceID": "d1",
+     "Start": "2026-01-14T10:00:00Z",
+     "End": "2026-01-14T10:30:00Z",
+     "BufferMin": 0,
+     "State": "booked",
+     "Lines": null,
+     "WalkIn": false,
+     "Deposit": 0,
+     "SaleRef": "",
+     "LateCancel": false,
+     "SupersedesID": "",
+     "CreatedAt": "0001-01-01T00:00:00Z",
+     "Holds": [
+      {
+       "resource_id": "d1",
+       "kind": "practitioner",
+       "segment": "active",
+       "start": "2026-01-14T10:00:00Z",
+       "end": "2026-01-14T10:30:00Z"
+      },
+      {
+       "resource_id": "r1",
+       "kind": "room",
+       "segment": "active",
+       "start": "2026-01-14T10:00:00Z",
+       "end": "2026-01-14T10:30:00Z"
+      }
+     ]
+    }
+   ],
+   "rules": {
+    "online": {
+     "lead_min": 0,
+     "horizon_days": 0,
+     "auto_confirm": false,
+     "new_persons_online": false
+    }
+   },
+   "policy": {
+    "SlotStepMin": 15,
+    "NoShowGraceMin": 15,
+    "LateCancelHours": 24,
+    "AllowDoubleBooking": false,
+    "OverrunMin": 5
+   }
+  },
+  "want": [
+   {
+    "start": "2026-01-14T09:00:00Z",
+    "resources": [
+     "d1",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-01-14T09:00:00Z",
+    "resources": [
+     "d2",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-01-14T09:15:00Z",
+    "resources": [
+     "d1",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-01-14T09:15:00Z",
+    "resources": [
+     "d2",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-01-14T09:30:00Z",
+    "resources": [
+     "d1",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-01-14T09:30:00Z",
+    "resources": [
+     "d2",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-01-14T10:30:00Z",
+    "resources": [
+     "d1",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-01-14T10:30:00Z",
+    "resources": [
+     "d2",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-01-14T10:45:00Z",
+    "resources": [
+     "d1",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-01-14T10:45:00Z",
+    "resources": [
+     "d2",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-01-14T11:00:00Z",
+    "resources": [
+     "d1",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-01-14T11:00:00Z",
+    "resources": [
+     "d2",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-01-14T11:15:00Z",
+    "resources": [
+     "d1",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-01-14T11:15:00Z",
+    "resources": [
+     "d2",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-01-14T11:30:00Z",
+    "resources": [
+     "d1",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-01-14T11:30:00Z",
+    "resources": [
+     "d2",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-01-14T11:45:00Z",
+    "resources": [
+     "d1",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-01-14T11:45:00Z",
+    "resources": [
+     "d2",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-01-14T12:00:00Z",
+    "resources": [
+     "d1",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-01-14T12:00:00Z",
+    "resources": [
+     "d2",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-01-14T12:15:00Z",
+    "resources": [
+     "d1",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-01-14T12:15:00Z",
+    "resources": [
+     "d2",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-01-14T12:30:00Z",
+    "resources": [
+     "d1",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-01-14T12:30:00Z",
+    "resources": [
+     "d2",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-01-14T12:45:00Z",
+    "resources": [
+     "d1",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-01-14T12:45:00Z",
+    "resources": [
+     "d2",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-01-14T13:00:00Z",
+    "resources": [
+     "d1",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-01-14T13:00:00Z",
+    "resources": [
+     "d2",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-01-14T13:15:00Z",
+    "resources": [
+     "d1",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-01-14T13:15:00Z",
+    "resources": [
+     "d2",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-01-14T13:30:00Z",
+    "resources": [
+     "d1",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-01-14T13:30:00Z",
+    "resources": [
+     "d2",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-01-14T13:45:00Z",
+    "resources": [
+     "d1",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-01-14T13:45:00Z",
+    "resources": [
+     "d2",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-01-14T14:00:00Z",
+    "resources": [
+     "d1",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-01-14T14:00:00Z",
+    "resources": [
+     "d2",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-01-14T14:15:00Z",
+    "resources": [
+     "d1",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-01-14T14:15:00Z",
+    "resources": [
+     "d2",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-01-14T14:30:00Z",
+    "resources": [
+     "d1",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-01-14T14:30:00Z",
+    "resources": [
+     "d2",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-01-14T14:45:00Z",
+    "resources": [
+     "d1",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-01-14T14:45:00Z",
+    "resources": [
+     "d2",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-01-14T15:00:00Z",
+    "resources": [
+     "d1",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-01-14T15:00:00Z",
+    "resources": [
+     "d2",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-01-14T15:15:00Z",
+    "resources": [
+     "d1",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-01-14T15:15:00Z",
+    "resources": [
+     "d2",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-01-14T15:30:00Z",
+    "resources": [
+     "d1",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-01-14T15:30:00Z",
+    "resources": [
+     "d2",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-01-14T15:45:00Z",
+    "resources": [
+     "d1",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-01-14T15:45:00Z",
+    "resources": [
+     "d2",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-01-14T16:00:00Z",
+    "resources": [
+     "d1",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-01-14T16:00:00Z",
+    "resources": [
+     "d2",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-01-14T16:15:00Z",
+    "resources": [
+     "d1",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-01-14T16:15:00Z",
+    "resources": [
+     "d2",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-01-14T16:30:00Z",
+    "resources": [
+     "d1",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-01-14T16:30:00Z",
+    "resources": [
+     "d2",
+     "r1"
+    ]
+   }
+  ]
+ },
+ {
+  "name": "break_blocks_slots",
+  "input": {
+   "zone": "Europe/London",
+   "day": {
+    "Y": 2026,
+    "M": 1,
+    "D": 14
+   },
+   "now": "2026-01-14T08:00:00Z",
+   "resources": [
+    {
+     "ID": "p1",
+     "Kind": "practitioner",
+     "Active": true,
+     "WorkingHours": {
+      "0": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "1": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "2": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "3": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "4": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "5": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "6": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ]
+     },
+     "TimeOff": null,
+     "Breaks": {
+      "3": [
+       {
+        "StartMin": 720,
+        "EndMin": 780
+       }
+      ]
+     }
+    }
+   ],
+   "request": {
+    "Services": [
+     {
+      "SKU": "v",
+      "DurationMin": 0,
+      "BufferMin": 0,
+      "ResourceIDs": null,
+      "All": true,
+      "Active": true,
+      "Segments": [
+       {
+        "kind": "active",
+        "min": 30
+       }
+      ],
+      "Requires": [
+       {
+        "kind": "practitioner"
+       }
+      ]
+     }
+    ],
+    "Lines": [
+     {
+      "SKU": "v",
+      "Name": "V",
+      "Qty": 1,
+      "Amount": 1000,
+      "DurationMin": 30,
+      "BufferMin": 0,
+      "Segments": [
+       {
+        "kind": "active",
+        "min": 30
+       }
+      ]
+     }
+    ]
+   },
+   "rules": {
+    "online": {
+     "lead_min": 0,
+     "horizon_days": 0,
+     "auto_confirm": false,
+     "new_persons_online": false
+    }
+   },
+   "policy": {
+    "SlotStepMin": 15,
+    "NoShowGraceMin": 15,
+    "LateCancelHours": 24,
+    "AllowDoubleBooking": false,
+    "OverrunMin": 5
+   }
+  },
+  "want": [
+   {
+    "start": "2026-01-14T09:00:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T09:15:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T09:30:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T09:45:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T10:00:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T10:15:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T10:30:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T10:45:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T11:00:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T11:15:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T11:30:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T13:00:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T13:15:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T13:30:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T13:45:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T14:00:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T14:15:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T14:30:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T14:45:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T15:00:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T15:15:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T15:30:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T15:45:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T16:00:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T16:15:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T16:30:00Z",
+    "resources": [
+     "p1"
+    ]
+   }
+  ]
+ },
+ {
+  "name": "rota_week_b",
+  "input": {
+   "zone": "Europe/London",
+   "day": {
+    "Y": 2026,
+    "M": 1,
+    "D": 12
+   },
+   "now": "2026-01-01T00:00:00Z",
+   "resources": [
+    {
+     "ID": "p1",
+     "Kind": "practitioner",
+     "Active": true,
+     "WorkingHours": {
+      "0": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "1": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "2": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "3": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "4": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "5": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "6": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ]
+     },
+     "TimeOff": null,
+     "Rota": {
+      "anchor": {
+       "Y": 2026,
+       "M": 1,
+       "D": 5
+      },
+      "weeks": [
+       {
+        "1": [
+         {
+          "StartMin": 540,
+          "EndMin": 1020
+         }
+        ]
+       },
+       {
+        "1": [
+         {
+          "StartMin": 780,
+          "EndMin": 1020
+         }
+        ]
+       }
+      ]
+     }
+    }
+   ],
+   "request": {
+    "Services": [
+     {
+      "SKU": "v",
+      "DurationMin": 0,
+      "BufferMin": 0,
+      "ResourceIDs": null,
+      "All": true,
+      "Active": true,
+      "Segments": [
+       {
+        "kind": "active",
+        "min": 30
+       }
+      ],
+      "Requires": [
+       {
+        "kind": "practitioner"
+       }
+      ]
+     }
+    ],
+    "Lines": [
+     {
+      "SKU": "v",
+      "Name": "V",
+      "Qty": 1,
+      "Amount": 1000,
+      "DurationMin": 30,
+      "BufferMin": 0,
+      "Segments": [
+       {
+        "kind": "active",
+        "min": 30
+       }
+      ]
+     }
+    ]
+   },
+   "rules": {
+    "online": {
+     "lead_min": 0,
+     "horizon_days": 0,
+     "auto_confirm": false,
+     "new_persons_online": false
+    }
+   },
+   "policy": {
+    "SlotStepMin": 15,
+    "NoShowGraceMin": 15,
+    "LateCancelHours": 24,
+    "AllowDoubleBooking": false,
+    "OverrunMin": 5
+   }
+  },
+  "want": [
+   {
+    "start": "2026-01-12T13:00:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-12T13:15:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-12T13:30:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-12T13:45:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-12T14:00:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-12T14:15:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-12T14:30:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-12T14:45:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-12T15:00:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-12T15:15:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-12T15:30:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-12T15:45:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-12T16:00:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-12T16:15:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-12T16:30:00Z",
+    "resources": [
+     "p1"
+    ]
+   }
+  ]
+ },
+ {
+  "name": "protected_online_hidden",
+  "input": {
+   "zone": "Europe/London",
+   "day": {
+    "Y": 2026,
+    "M": 1,
+    "D": 14
+   },
+   "now": "2026-01-13T14:59:00Z",
+   "resources": [
+    {
+     "ID": "p1",
+     "Kind": "practitioner",
+     "Active": true,
+     "WorkingHours": {
+      "0": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "1": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "2": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "3": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "4": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "5": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "6": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ]
+     },
+     "TimeOff": null
+    }
+   ],
+   "request": {
+    "Services": [
+     {
+      "SKU": "v",
+      "DurationMin": 0,
+      "BufferMin": 0,
+      "ResourceIDs": null,
+      "All": true,
+      "Active": true,
+      "Segments": [
+       {
+        "kind": "active",
+        "min": 30
+       }
+      ],
+      "Requires": [
+       {
+        "kind": "practitioner"
+       }
+      ]
+     }
+    ],
+    "Lines": [
+     {
+      "SKU": "v",
+      "Name": "V",
+      "Qty": 1,
+      "Amount": 1000,
+      "DurationMin": 30,
+      "BufferMin": 0,
+      "Segments": [
+       {
+        "kind": "active",
+        "min": 30
+       }
+      ]
+     }
+    ]
+   },
+   "rules": {
+    "channel": "online",
+    "blocks": [
+     {
+      "id": "blk1",
+      "resource_id": "p1",
+      "type": "emergency",
+      "start": "2026-01-14T15:00:00Z",
+      "end": "2026-01-14T16:00:00Z"
+     }
+    ],
+    "online": {
+     "lead_min": 0,
+     "horizon_days": 0,
+     "auto_confirm": false,
+     "new_persons_online": false
+    }
+   },
+   "policy": {
+    "SlotStepMin": 15,
+    "NoShowGraceMin": 15,
+    "LateCancelHours": 24,
+    "AllowDoubleBooking": false,
+    "OverrunMin": 5
+   }
+  },
+  "want": [
+   {
+    "start": "2026-01-14T09:00:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T09:15:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T09:30:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T09:45:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T10:00:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T10:15:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T10:30:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T10:45:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T11:00:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T11:15:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T11:30:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T11:45:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T12:00:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T12:15:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T12:30:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T12:45:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T13:00:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T13:15:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T13:30:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T13:45:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T14:00:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T14:15:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T14:30:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T16:00:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T16:15:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T16:30:00Z",
+    "resources": [
+     "p1"
+    ]
+   }
+  ]
+ },
+ {
+  "name": "protected_staff_marked",
+  "input": {
+   "zone": "Europe/London",
+   "day": {
+    "Y": 2026,
+    "M": 1,
+    "D": 14
+   },
+   "now": "2026-01-13T14:59:00Z",
+   "resources": [
+    {
+     "ID": "p1",
+     "Kind": "practitioner",
+     "Active": true,
+     "WorkingHours": {
+      "0": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "1": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "2": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "3": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "4": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "5": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "6": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ]
+     },
+     "TimeOff": null
+    }
+   ],
+   "request": {
+    "Services": [
+     {
+      "SKU": "v",
+      "DurationMin": 0,
+      "BufferMin": 0,
+      "ResourceIDs": null,
+      "All": true,
+      "Active": true,
+      "Segments": [
+       {
+        "kind": "active",
+        "min": 30
+       }
+      ],
+      "Requires": [
+       {
+        "kind": "practitioner"
+       }
+      ]
+     }
+    ],
+    "Lines": [
+     {
+      "SKU": "v",
+      "Name": "V",
+      "Qty": 1,
+      "Amount": 1000,
+      "DurationMin": 30,
+      "BufferMin": 0,
+      "Segments": [
+       {
+        "kind": "active",
+        "min": 30
+       }
+      ]
+     }
+    ]
+   },
+   "rules": {
+    "blocks": [
+     {
+      "id": "blk1",
+      "resource_id": "p1",
+      "type": "emergency",
+      "start": "2026-01-14T15:00:00Z",
+      "end": "2026-01-14T16:00:00Z"
+     }
+    ],
+    "online": {
+     "lead_min": 0,
+     "horizon_days": 0,
+     "auto_confirm": false,
+     "new_persons_online": false
+    }
+   },
+   "policy": {
+    "SlotStepMin": 15,
+    "NoShowGraceMin": 15,
+    "LateCancelHours": 24,
+    "AllowDoubleBooking": false,
+    "OverrunMin": 5
+   }
+  },
+  "want": [
+   {
+    "start": "2026-01-14T09:00:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T09:15:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T09:30:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T09:45:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T10:00:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T10:15:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T10:30:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T10:45:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T11:00:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T11:15:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T11:30:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T11:45:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T12:00:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T12:15:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T12:30:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T12:45:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T13:00:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T13:15:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T13:30:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T13:45:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T14:00:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T14:15:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T14:30:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T14:45:00Z",
+    "resources": [
+     "p1"
+    ],
+    "protected": true,
+    "protected_type": "emergency"
+   },
+   {
+    "start": "2026-01-14T15:00:00Z",
+    "resources": [
+     "p1"
+    ],
+    "protected": true,
+    "protected_type": "emergency"
+   },
+   {
+    "start": "2026-01-14T15:15:00Z",
+    "resources": [
+     "p1"
+    ],
+    "protected": true,
+    "protected_type": "emergency"
+   },
+   {
+    "start": "2026-01-14T15:30:00Z",
+    "resources": [
+     "p1"
+    ],
+    "protected": true,
+    "protected_type": "emergency"
+   },
+   {
+    "start": "2026-01-14T15:45:00Z",
+    "resources": [
+     "p1"
+    ],
+    "protected": true,
+    "protected_type": "emergency"
+   },
+   {
+    "start": "2026-01-14T16:00:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T16:15:00Z",
+    "resources": [
+     "p1"
+    ]
+   },
+   {
+    "start": "2026-01-14T16:30:00Z",
+    "resources": [
+     "p1"
+    ]
+   }
+  ]
+ },
+ {
+  "name": "dst_spring_forward",
+  "input": {
+   "zone": "Europe/London",
+   "day": {
+    "Y": 2026,
+    "M": 3,
+    "D": 29
+   },
+   "now": "2026-01-01T00:00:00Z",
+   "resources": [
+    {
+     "ID": "p1",
+     "Kind": "practitioner",
+     "Active": true,
+     "WorkingHours": {
+      "0": [
+       {
+        "StartMin": 0,
+        "EndMin": 240
+       }
+      ],
+      "1": [
+       {
+        "StartMin": 0,
+        "EndMin": 240
+       }
+      ],
+      "2": [
+       {
+        "StartMin": 0,
+        "EndMin": 240
+       }
+      ],
+      "3": [
+       {
+        "StartMin": 0,
+        "EndMin": 240
+       }
+      ],
+      "4": [
+       {
+        "StartMin": 0,
+        "EndMin": 240
+       }
+      ],
+      "5": [
+       {
+        "StartMin": 0,
+        "EndMin": 240
+       }
+      ],
+      "6": [
+       {
+        "StartMin": 0,
+        "EndMin": 240
+       }
+      ]
+     },
+     "TimeOff": null
+    },
+    {
+     "ID": "r1",
+     "Kind": "room",
+     "Active": true,
+     "WorkingHours": {
+      "0": [
+       {
+        "StartMin": 0,
+        "EndMin": 240
+       }
+      ],
+      "1": [
+       {
+        "StartMin": 0,
+        "EndMin": 240
+       }
+      ],
+      "2": [
+       {
+        "StartMin": 0,
+        "EndMin": 240
+       }
+      ],
+      "3": [
+       {
+        "StartMin": 0,
+        "EndMin": 240
+       }
+      ],
+      "4": [
+       {
+        "StartMin": 0,
+        "EndMin": 240
+       }
+      ],
+      "5": [
+       {
+        "StartMin": 0,
+        "EndMin": 240
+       }
+      ],
+      "6": [
+       {
+        "StartMin": 0,
+        "EndMin": 240
+       }
+      ]
+     },
+     "TimeOff": null
+    }
+   ],
+   "request": {
+    "Services": [
+     {
+      "SKU": "v",
+      "DurationMin": 0,
+      "BufferMin": 0,
+      "ResourceIDs": null,
+      "All": true,
+      "Active": true,
+      "Segments": [
+       {
+        "kind": "active",
+        "min": 60
+       }
+      ],
+      "Requires": [
+       {
+        "kind": "practitioner"
+       },
+       {
+        "kind": "room"
+       }
+      ]
+     }
+    ],
+    "Lines": [
+     {
+      "SKU": "v",
+      "Name": "V",
+      "Qty": 1,
+      "Amount": 1000,
+      "DurationMin": 60,
+      "BufferMin": 0,
+      "Segments": [
+       {
+        "kind": "active",
+        "min": 60
+       }
+      ]
+     }
+    ]
+   },
+   "rules": {
+    "online": {
+     "lead_min": 0,
+     "horizon_days": 0,
+     "auto_confirm": false,
+     "new_persons_online": false
+    }
+   },
+   "policy": {
+    "SlotStepMin": 15,
+    "NoShowGraceMin": 15,
+    "LateCancelHours": 24,
+    "AllowDoubleBooking": false,
+    "OverrunMin": 5
+   }
+  },
+  "want": [
+   {
+    "start": "2026-03-29T00:00:00Z",
+    "resources": [
+     "p1",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-03-29T00:15:00Z",
+    "resources": [
+     "p1",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-03-29T00:30:00Z",
+    "resources": [
+     "p1",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-03-29T00:45:00Z",
+    "resources": [
+     "p1",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-03-29T01:00:00Z",
+    "resources": [
+     "p1",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-03-29T01:15:00Z",
+    "resources": [
+     "p1",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-03-29T01:30:00Z",
+    "resources": [
+     "p1",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-03-29T01:45:00Z",
+    "resources": [
+     "p1",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-03-29T02:00:00Z",
+    "resources": [
+     "p1",
+     "r1"
+    ]
+   }
+  ]
+ },
+ {
+  "name": "dst_fall_back",
+  "input": {
+   "zone": "Europe/London",
+   "day": {
+    "Y": 2026,
+    "M": 10,
+    "D": 25
+   },
+   "now": "2026-01-01T00:00:00Z",
+   "resources": [
+    {
+     "ID": "p1",
+     "Kind": "practitioner",
+     "Active": true,
+     "WorkingHours": {
+      "0": [
+       {
+        "StartMin": 0,
+        "EndMin": 240
+       }
+      ],
+      "1": [
+       {
+        "StartMin": 0,
+        "EndMin": 240
+       }
+      ],
+      "2": [
+       {
+        "StartMin": 0,
+        "EndMin": 240
+       }
+      ],
+      "3": [
+       {
+        "StartMin": 0,
+        "EndMin": 240
+       }
+      ],
+      "4": [
+       {
+        "StartMin": 0,
+        "EndMin": 240
+       }
+      ],
+      "5": [
+       {
+        "StartMin": 0,
+        "EndMin": 240
+       }
+      ],
+      "6": [
+       {
+        "StartMin": 0,
+        "EndMin": 240
+       }
+      ]
+     },
+     "TimeOff": null
+    },
+    {
+     "ID": "r1",
+     "Kind": "room",
+     "Active": true,
+     "WorkingHours": {
+      "0": [
+       {
+        "StartMin": 0,
+        "EndMin": 240
+       }
+      ],
+      "1": [
+       {
+        "StartMin": 0,
+        "EndMin": 240
+       }
+      ],
+      "2": [
+       {
+        "StartMin": 0,
+        "EndMin": 240
+       }
+      ],
+      "3": [
+       {
+        "StartMin": 0,
+        "EndMin": 240
+       }
+      ],
+      "4": [
+       {
+        "StartMin": 0,
+        "EndMin": 240
+       }
+      ],
+      "5": [
+       {
+        "StartMin": 0,
+        "EndMin": 240
+       }
+      ],
+      "6": [
+       {
+        "StartMin": 0,
+        "EndMin": 240
+       }
+      ]
+     },
+     "TimeOff": null
+    }
+   ],
+   "request": {
+    "Services": [
+     {
+      "SKU": "v",
+      "DurationMin": 0,
+      "BufferMin": 0,
+      "ResourceIDs": null,
+      "All": true,
+      "Active": true,
+      "Segments": [
+       {
+        "kind": "active",
+        "min": 60
+       }
+      ],
+      "Requires": [
+       {
+        "kind": "practitioner"
+       },
+       {
+        "kind": "room"
+       }
+      ]
+     }
+    ],
+    "Lines": [
+     {
+      "SKU": "v",
+      "Name": "V",
+      "Qty": 1,
+      "Amount": 1000,
+      "DurationMin": 60,
+      "BufferMin": 0,
+      "Segments": [
+       {
+        "kind": "active",
+        "min": 60
+       }
+      ]
+     }
+    ]
+   },
+   "rules": {
+    "online": {
+     "lead_min": 0,
+     "horizon_days": 0,
+     "auto_confirm": false,
+     "new_persons_online": false
+    }
+   },
+   "policy": {
+    "SlotStepMin": 15,
+    "NoShowGraceMin": 15,
+    "LateCancelHours": 24,
+    "AllowDoubleBooking": false,
+    "OverrunMin": 5
+   }
+  },
+  "want": [
+   {
+    "start": "2026-10-24T23:00:00Z",
+    "resources": [
+     "p1",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-10-24T23:15:00Z",
+    "resources": [
+     "p1",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-10-24T23:30:00Z",
+    "resources": [
+     "p1",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-10-24T23:45:00Z",
+    "resources": [
+     "p1",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-10-25T00:00:00Z",
+    "resources": [
+     "p1",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-10-25T00:15:00Z",
+    "resources": [
+     "p1",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-10-25T00:30:00Z",
+    "resources": [
+     "p1",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-10-25T00:45:00Z",
+    "resources": [
+     "p1",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-10-25T01:00:00Z",
+    "resources": [
+     "p1",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-10-25T01:15:00Z",
+    "resources": [
+     "p1",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-10-25T01:30:00Z",
+    "resources": [
+     "p1",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-10-25T01:45:00Z",
+    "resources": [
+     "p1",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-10-25T02:00:00Z",
+    "resources": [
+     "p1",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-10-25T02:15:00Z",
+    "resources": [
+     "p1",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-10-25T02:30:00Z",
+    "resources": [
+     "p1",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-10-25T02:45:00Z",
+    "resources": [
+     "p1",
+     "r1"
+    ]
+   },
+   {
+    "start": "2026-10-25T03:00:00Z",
+    "resources": [
+     "p1",
+     "r1"
+    ]
+   }
+  ]
+ },
+ {
+  "name": "duplicate_kind_invalid",
+  "input": {
+   "zone": "Europe/London",
+   "day": {
+    "Y": 2026,
+    "M": 1,
+    "D": 14
+   },
+   "now": "2026-01-14T08:00:00Z",
+   "resources": [
+    {
+     "ID": "p1",
+     "Kind": "practitioner",
+     "Active": true,
+     "WorkingHours": {
+      "0": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "1": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "2": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "3": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "4": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "5": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "6": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ]
+     },
+     "TimeOff": null
+    },
+    {
+     "ID": "c1",
+     "Kind": "chair",
+     "Active": true,
+     "WorkingHours": {
+      "0": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "1": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "2": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "3": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "4": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "5": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "6": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ]
+     },
+     "TimeOff": null
+    }
+   ],
+   "request": {
+    "Services": [
+     {
+      "SKU": "v",
+      "DurationMin": 0,
+      "BufferMin": 0,
+      "ResourceIDs": null,
+      "All": true,
+      "Active": true,
+      "Segments": [
+       {
+        "kind": "active",
+        "min": 30
+       }
+      ],
+      "Requires": [
+       {
+        "kind": "chair"
+       },
+       {
+        "kind": "chair"
+       }
+      ]
+     }
+    ],
+    "Lines": [
+     {
+      "SKU": "v",
+      "Name": "V",
+      "Qty": 1,
+      "Amount": 1000,
+      "DurationMin": 30,
+      "BufferMin": 0,
+      "Segments": [
+       {
+        "kind": "active",
+        "min": 30
+       }
+      ]
+     }
+    ]
+   },
+   "rules": {
+    "online": {
+     "lead_min": 0,
+     "horizon_days": 0,
+     "auto_confirm": false,
+     "new_persons_online": false
+    }
+   },
+   "policy": {
+    "SlotStepMin": 15,
+    "NoShowGraceMin": 15,
+    "LateCancelHours": 24,
+    "AllowDoubleBooking": false,
+    "OverrunMin": 5
+   }
+  },
+  "want": null,
+  "error": "invalid"
+ }
+]

@@ -124,6 +124,16 @@ func (e *env) dateLabel(d engine.Date) string { return e.weekday(d) + " " + isoD
 
 func (e *env) span(b Booking) string { return e.hm(b.Start) + "-" + e.hm(b.End) }
 
+// timeCell is the day-table time: the span, plus each processing gap, when
+// the practitioner is free for another booking (ut-docs#8341).
+func (e *env) timeCell(b Booking) string {
+	out := e.span(b)
+	for _, g := range engine.ProcessingSpans(b.Appointment) {
+		out += " · " + e.t.s("appt.cal.processing", e.hm(g[0])+"-"+e.hm(g[1]))
+	}
+	return out
+}
+
 func (e *env) staffByID(id string) (Staff, bool) {
 	for _, s := range e.staff {
 		if s.ID == id {
@@ -179,9 +189,6 @@ func token(id string) string {
 
 func untoken(t string) string { return strings.ReplaceAll(t, "_", "-") }
 
-// holdEnd is the end of the time an appointment occupies.
-func holdEnd(b Booking) time.Time { return b.End.Add(time.Duration(b.BufferMin) * time.Minute) }
-
 // sortBookings orders by start, then id, so output never depends on the store.
 func sortBookings(bs []Booking) {
 	sort.SliceStable(bs, func(i, j int) bool {
@@ -192,8 +199,10 @@ func sortBookings(bs []Booking) {
 	})
 }
 
-// overlapping returns the ids of holding bookings that overlap another
-// holding booking of the same resource (a stored double booking).
+// overlapping returns the ids of holding bookings that share a resource at
+// some instant with another holding booking (a stored double booking). It
+// reads the holds (engine v2), so a second client in a processing gap is not
+// flagged and two visits in one room are.
 func overlapping(bs []Booking) map[string]bool {
 	out := map[string]bool{}
 	for i, a := range bs {
@@ -201,8 +210,7 @@ func overlapping(bs []Booking) map[string]bool {
 			continue
 		}
 		for _, b := range bs[i+1:] {
-			if b.ResourceID == a.ResourceID && b.State.Holds() &&
-				a.Start.Before(holdEnd(b)) && b.Start.Before(holdEnd(a)) {
+			if b.State.Holds() && engine.Overlap(a.Appointment, b.Appointment) {
 				out[a.ID], out[b.ID] = true, true
 			}
 		}

@@ -48,12 +48,19 @@ type TimeOff struct {
 	Reason   string
 }
 
-// Resource is a bookable chair, room or person.
+// Resource is a bookable practitioner, room, chair or piece of equipment
+// (Kind, see ResourcePractitioner and friends; "staff" is the 0.4 name of a
+// practitioner).
+//
+// Hours: Rota, when set, replaces WorkingHours (rotating weeks); Breaks are
+// cut out of whichever applies (ut-docs#8341).
 type Resource struct {
 	ID, Kind     string
 	Active       bool
 	WorkingHours map[time.Weekday][]Window
 	TimeOff      []TimeOff
+	Breaks       map[time.Weekday][]Window `json:",omitempty"`
+	Rota         *Rota                     `json:",omitempty"`
 }
 
 // Service is a bookable service.
@@ -63,6 +70,16 @@ type Service struct {
 	ResourceIDs            []string // eligible resources; ignored when All
 	All                    bool     // every active resource is eligible
 	Active                 bool
+	// Engine v2 (ut-docs#8341), all optional; a 0.4 service sets none.
+	// Segments is the shop's own timing (active / processing / buffer).
+	// CatalogueDurationMin is the catalogue item's duration field (#8298),
+	// passed in by the caller from the catalogue contract; 0 = not set.
+	// Requires lists the resource kinds the service needs at once; empty
+	// means the 0.4 rule: one resource from ResourceIDs (or All).
+	// ServiceSegments says which timing wins.
+	Segments             []Segment     `json:",omitempty"`
+	CatalogueDurationMin int           `json:",omitempty"`
+	Requires             []Requirement `json:",omitempty"`
 }
 
 // Line is one service line of an appointment. Amount is the line total (the
@@ -72,6 +89,9 @@ type Line struct {
 	Qty                    int
 	Amount                 money.Money
 	DurationMin, BufferMin int
+	// Segments is the timing snapshot taken at booking (engine v2). Empty on
+	// a 0.4 line: DurationMin active, plus BufferMin when it is the last line.
+	Segments []Segment `json:",omitempty"`
 }
 
 // Appointment is one booking. Start and End are UTC; End is Start plus the
@@ -88,6 +108,10 @@ type Appointment struct {
 	LateCancel                           bool
 	SupersedesID                         string
 	CreatedAt                            time.Time
+	// Holds is what the visit occupies, per resource and segment (engine v2).
+	// Empty on a 0.4 row: ResourceID is held over [Start, End+BufferMin).
+	// Read it through HoldsOf, never directly.
+	Holds []Hold `json:",omitempty"`
 }
 
 // holdEnd is the end of the interval the appointment occupies.
