@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/universaltill/ut-plugin-page-appointments/src/engine"
+	"github.com/universaltill/ut-plugin-page-appointments/src/labels"
 )
 
 // maxOpenButtons caps the per-booking buttons so a very busy day stays inside
@@ -19,7 +20,7 @@ func actionable(s engine.State) bool {
 }
 
 func (e *env) stateLabel(b Booking) string {
-	s := e.t.s("appt.cal.state." + string(b.State))
+	s := e.stateWord(b.State)
 	if b.WalkIn {
 		s += " (" + e.t.s("appt.cal.tag.walkin") + ")"
 	}
@@ -156,7 +157,7 @@ func (e *env) dayDocument(d engine.Date, lead ...Component) (*Document, error) {
 			rows = append(rows, []any{e.timeCell(b), e.clientName(b), e.serviceNames(b), status})
 		}
 		doc.Components = append(doc.Components, table(
-			[]Component{Key("appt.cal.col_time"), Key("appt.cal.col_client"), Key("appt.cal.col_service"), Key("appt.cal.col_status")},
+			[]Component{Key("appt.cal.col_time"), e.word(labels.Person), e.word(labels.Service), Key("appt.cal.col_status")},
 			[]string{"text", "text", "text", "text"}, rows))
 		for _, b := range mine {
 			tk := token(b.ID)
@@ -181,4 +182,19 @@ func (e *env) dayDocument(d engine.Date, lead ...Component) (*Document, error) {
 	}
 	doc.Components = append(doc.Components, q...)
 	return doc, nil
+}
+
+// stateWord names a state in the shop's label pack (clinic: "Waiting room"
+// for checked in); a state the packs do not name keeps its own text, and a
+// cancel by the person served names them with the pack's word.
+func (e *env) stateWord(s engine.State) string {
+	if s == engine.CancelledByClient {
+		return e.t.s("appt.cal.state.cancelled_by_person", e.wordS(labels.Person))
+	}
+	for _, st := range labels.Statuses() {
+		if string(st) == string(s) {
+			return e.t.s(e.pack.StatusKey(st))
+		}
+	}
+	return e.t.s("appt.cal.state." + string(s))
 }

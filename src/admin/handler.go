@@ -66,13 +66,15 @@ type Handler struct {
 // Error codes shown to the operator; each has a key
 // appointments.admin.error.<code> in locales/en.json.
 var errorCodes = map[error]string{
-	store.ErrInvalidInput:   "invalid_input",
-	store.ErrNameChars:      "name_chars",
-	store.ErrNameTooLong:    "name_too_long",
-	store.ErrTimeOffReason:  "time_off_reason",
-	store.ErrRetentionRange: "retention_range",
-	store.ErrNotFound:       "not_found",
-	engine.ErrInvalidPolicy: "invalid_policy",
+	store.ErrInvalidInput:    "invalid_input",
+	store.ErrNameChars:       "name_chars",
+	store.ErrNameTooLong:     "name_too_long",
+	store.ErrTimeOffReason:   "time_off_reason",
+	store.ErrRetentionRange:  "retention_range",
+	store.ErrNotFound:        "not_found",
+	store.ErrServiceNoPerson: "service_no_person",
+	ErrRotaExists:            "rota_exists",
+	engine.ErrInvalidPolicy:  "invalid_policy",
 }
 
 // ErrorKey is the locale key for an error.
@@ -159,6 +161,12 @@ func (h *Handler) HandleAction(ctx context.Context, req ActionRequest) (Response
 	case ActClearHours:
 		resource = f.str("resource")
 		err = h.clearHours(ctx, f)
+	case ActAddBreak, ActClearBreaks, ActStartRota, ActAddRotaHours, ActClearRotaDay, ActStopRota:
+		resource = f.str("resource")
+		err = map[string]func(context.Context, formValues) error{
+			ActAddBreak: h.addBreak, ActClearBreaks: h.clearBreaks, ActStartRota: h.startRota,
+			ActAddRotaHours: h.addRotaHours, ActClearRotaDay: h.clearRotaDay, ActStopRota: h.stopRota,
+		}[req.Action](ctx, f)
 	case ActAddTimeOff:
 		err = h.addTimeOff(ctx, f)
 	case ActRemoveTimeOff:

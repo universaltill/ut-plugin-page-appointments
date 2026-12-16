@@ -346,6 +346,14 @@ func TestLocale_EveryKeyDefinedAndUsed(t *testing.T) {
 	used["appointments.admin.types.no"] = true
 	used["appointments.admin.blocks.too_many"] = true // drawn in TestV2Admin_BlocksListBounded
 	used["appointments.retention.reason"] = true
+	// warnings resolved through the bundle (cell() + Sprintf), drawn in round2_test.go
+	used["appointments.admin.services.warn_no_person"] = true
+	used["appointments.admin.services.warn_no_kind"] = true
+	// the rota part of the Hours page shows only with a rota set
+	// (TestHoursPage_BreaksAndRota draws it); "anchor" is a cell()
+	for _, k := range []string{"add_submit", "anchor", "clear_submit", "col.week", "stop_submit"} {
+		used["appointments.admin.rota."+k] = true
+	}
 	var missing, unused []string
 	for k := range used {
 		if _, ok := en[k]; !ok {

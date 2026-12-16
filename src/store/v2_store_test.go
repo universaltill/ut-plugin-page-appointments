@@ -617,3 +617,28 @@ func TestV2_WaitSeqUniqueAcrossWriters(t *testing.T) {
 		}
 	})
 }
+
+// Hand test 2026-12-16: a service that needs only a room (no person) can
+// never be booked (a person leads every slot); it is refused when saved, with
+// its own code, so the Services page can say why.
+func TestV2_ServiceNeedsAPerson(t *testing.T) {
+	forEachBackend(t, func(t *testing.T, e *env) {
+		for _, reqs := range [][]engine.Requirement{
+			{{Kind: "room"}},
+			{{Kind: "chair"}, {Kind: "equipment"}},
+		} {
+			svc := engine.Service{SKU: "col", DurationMin: 30, Active: true, All: true, Requires: reqs}
+			if err := e.repo.SaveService(ctx, svc); !errors.Is(err, store.ErrServiceNoPerson) {
+				t.Errorf("%v: err %v, want ErrServiceNoPerson", reqs, err)
+			}
+		}
+		if got, _ := e.repo.Services(ctx); len(got) != 0 {
+			t.Fatalf("a refused service was stored: %+v", got)
+		}
+		ok := engine.Service{SKU: "col", DurationMin: 30, Active: true, All: true,
+			Requires: []engine.Requirement{{Kind: "staff"}, {Kind: "room"}}}
+		if err := e.repo.SaveService(ctx, ok); err != nil {
+			t.Fatalf("0.4 staff + room refused: %v", err)
+		}
+	})
+}

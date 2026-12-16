@@ -67,6 +67,9 @@ func (e *env) caller() (QueueCaller, bool) {
 // word is a label-pack word in the operator's language.
 func (e *env) word(n labels.Noun) Component { return Key(e.pack.Key(n)) }
 
+// wordS is the pack's word for a noun as text (for a literal or a sentence).
+func (e *env) wordS(n labels.Noun) string { return e.t.s(e.pack.Key(n)) }
+
 func ticketLabel(w Queued, name string) string {
 	if name == "" {
 		return fmt.Sprintf("%d", w.Seq)
@@ -380,8 +383,16 @@ func (e *env) waitText(w *int) string {
 	case *w == 0:
 		return e.t.s("appt.cal.board_wait_now")
 	}
+	if *w > boardFromAfterMin {
+		// before opening (or a long wait) a clock time reads better than
+		// "about 420 min" (hand test 2026-12-16)
+		return e.t.s("appt.cal.board_wait_from", e.hm(e.now.Add(time.Duration(*w)*time.Minute)))
+	}
 	return e.t.s("appt.cal.board_wait_min", *w)
 }
+
+// boardFromAfterMin: a longer wait shows "from HH:MM" instead of minutes.
+const boardFromAfterMin = 60
 
 func statTiles(tiles ...Component) Component {
 	return Component{"type": "stat_tiles", "tiles": tiles}

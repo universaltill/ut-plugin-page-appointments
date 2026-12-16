@@ -134,7 +134,7 @@ func TestTill_OnlyCheckedInAndInServiceOwnBookings(t *testing.T) {
 		t.Fatalf("suggestions for non-checkout bookings: %+v", s)
 	}
 	// booked bookings exist, nobody checked in: one hint, no heading
-	has(t, doc, "Check a client in to take their services to the till.")
+	has(t, doc, "Check a visit in to take its services to the till.")
 	lacks(t, doc, "Take to till:")
 	// in service counts
 	f.add(t, "is", "st2", engine.InService, jan14(t, 9, 40), 30, "G")
@@ -142,7 +142,7 @@ func TestTill_OnlyCheckedInAndInServiceOwnBookings(t *testing.T) {
 	if s := suggestionsOf(t, doc); len(s) != 1 || s[0].Items[0].Effect.Add.Ref != "appt:is:0" {
 		t.Fatalf("%+v", s)
 	}
-	lacks(t, doc, "Check a client in to take")
+	lacks(t, doc, "Check a visit in to take")
 }
 
 func TestTill_NothingBookedShowsOnlyTheEmptyState(t *testing.T) {
@@ -150,7 +150,7 @@ func TestTill_NothingBookedShowsOnlyTheEmptyState(t *testing.T) {
 	f.handoff = true
 	doc := run(t, newDeps(f), tillAsk(t, "")).Document
 	has(t, doc, "Nothing booked today")
-	lacks(t, doc, "Check a client in to take")
+	lacks(t, doc, "Check a visit in to take")
 	lacks(t, doc, "Take to till")
 }
 

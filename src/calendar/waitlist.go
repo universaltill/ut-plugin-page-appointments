@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/universaltill/ut-plugin-page-appointments/src/engine"
+	"github.com/universaltill/ut-plugin-page-appointments/src/labels"
 )
 
 // ViewWaitlist is the waiting list / short-notice list (ut-docs#8342).
@@ -96,7 +97,7 @@ func (e *env) offeredTo(slotID string) (string, bool) {
 		for _, x := range entries {
 			if x.ID == o.EntryID {
 				if x.FirstName == "" {
-					return e.t.s("appt.cal.walkin_client"), true
+					return e.wordS(labels.Walkin), true
 				}
 				return x.FirstName, true
 			}
@@ -257,7 +258,7 @@ func (e *env) waitlistDocument(lead ...Component) (*Document, error) {
 				e.dateLabel(e.date(x.From)) + " " + e.hm(x.From) + "-" + e.hm(x.To), with, e.t.s(status)})
 		}
 		doc.Components = append(doc.Components, table(
-			[]Component{Key("appt.cal.wl_col_no"), e.word("person"), e.word("service"), Key("appt.cal.wl_col_window"), Key("appt.cal.wl_col_with"), Key("appt.cal.wl_col_status")},
+			[]Component{Key("appt.cal.wl_col_no"), e.word(labels.Person), e.word(labels.Service), Key("appt.cal.wl_col_window"), Key("appt.cal.wl_col_with"), Key("appt.cal.wl_col_status")},
 			[]string{"number", "text", "text", "text", "text", "text"}, rows))
 		for i, x := range entries {
 			if i >= maxWaitRows {
@@ -281,11 +282,11 @@ func (e *env) waitForm() Component {
 	svcOpts := e.activeServiceOptions()
 	return form("wladd", Key("appt.cal.wl_add_submit"),
 		field("first_name", Key("appt.cal.first_name_only"), "text", true, nil, nil),
-		field("service", Key("appt.cal.service"), "select", true, nil, svcOpts),
+		field("service", e.word(labels.Service), "select", true, nil, svcOpts),
 		field("date", Key("appt.cal.date"), "select", true, isoDate(e.today()), e.dateOptions(e.today())),
 		field("from", Key("appt.cal.wl_from"), "text", true, "09:00", nil),
 		field("to", Key("appt.cal.wl_to"), "text", true, "17:00", nil),
-		field("staff", Key("appt.cal.staff"), "select", false, anyStaff, staffOpts))
+		field("staff", e.word(labels.Practitioner), "select", false, anyStaff, staffOpts))
 }
 
 // waitAct runs a waiting-list action and answers the waiting-list page.

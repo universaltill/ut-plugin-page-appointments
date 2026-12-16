@@ -25,6 +25,13 @@ const (
 	ActSaveType      = "save_type"
 	ActAddBlock      = "add_block"
 	ActRemoveBlock   = "remove_block"
+	// Breaks and rotating weeks (Hours page).
+	ActAddBreak     = "add_break"
+	ActClearBreaks  = "clear_breaks"
+	ActStartRota    = "start_rota"
+	ActAddRotaHours = "add_rota_hours"
+	ActClearRotaDay = "clear_rota_day"
+	ActStopRota     = "stop_rota"
 )
 
 // KeyOverrideReasonHint is the hint under the conflict-override reason field

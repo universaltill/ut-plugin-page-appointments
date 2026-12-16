@@ -172,6 +172,9 @@ func encodeServiceTiming(s engine.Service) (segs, reqs string, err error) {
 			}
 			seen[k] = true
 		}
+		if !engine.LedByPerson(s) {
+			return "", "", ErrServiceNoPerson
+		}
 		b, err := json.Marshal(s.Requires)
 		if err != nil {
 			return "", "", err

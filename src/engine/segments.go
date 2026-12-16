@@ -20,6 +20,27 @@ const (
 // processing segment runs (the person served, room and chair stay held).
 func isPerson(kind string) bool { return kind == ResourcePractitioner || kind == ResourceStaff }
 
+// IsPerson is the kind rule for screens: only a practitioner (or the 0.4
+// staff kind) is "who" serves. A chair, room, piece of equipment or any other
+// kind is a place or a thing, never "who" (hand test 2026-12-16).
+func IsPerson(kind string) bool { return isPerson(kind) }
+
+// LedByPerson reports whether a person can lead a visit of the service: a
+// 0.4 service (no requirements) is led by whoever is chosen; an engine-v2
+// service must name a person among its requirements. A service that needs
+// only places can never be booked from a person's calendar.
+func LedByPerson(s Service) bool {
+	if len(s.Requires) == 0 {
+		return true
+	}
+	for _, q := range s.Requires {
+		if isPerson(q.Kind) {
+			return true
+		}
+	}
+	return false
+}
+
 // kindRank orders requirement kinds: people first (they lead a slot), then
 // rooms, chairs, equipment, then anything else.
 func kindRank(kind string) int {

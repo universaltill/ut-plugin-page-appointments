@@ -5,6 +5,7 @@ import (
 
 	"github.com/universaltill/ut-plugin-page-appointments/src/checkout"
 	"github.com/universaltill/ut-plugin-page-appointments/src/engine"
+	"github.com/universaltill/ut-plugin-page-appointments/src/labels"
 )
 
 // overlayRows is how many upcoming bookings the sell-screen overlay lists.
@@ -47,10 +48,10 @@ func (e *env) todayDocument(lead ...Component) (*Document, error) {
 		}
 		rows := make([][]any, len(shown))
 		for i, b := range shown {
-			rows[i] = []any{e.hm(b.Start), e.clientName(b), e.staffName(b.ResourceID), e.t.s("appt.cal.state." + string(b.State))}
+			rows[i] = []any{e.hm(b.Start), e.clientName(b), e.staffName(b.ResourceID), e.stateWord(b.State)}
 		}
 		doc.Components = append(doc.Components, table(
-			[]Component{Key("appt.cal.col_time"), Key("appt.cal.col_client"), Key("appt.cal.staff"), Key("appt.cal.col_status")},
+			[]Component{Key("appt.cal.col_time"), e.word(labels.Person), e.word(labels.Practitioner), Key("appt.cal.col_status")},
 			[]string{"text", "text", "text", "text"}, rows))
 		for _, b := range shown {
 			if tk := token(b.ID); tk != "" && (b.State == engine.Booked || b.State == engine.Confirmed) {

@@ -106,7 +106,7 @@ func TestQueue_SeatRefusedWhileEveryChairBusy(t *testing.T) {
 	run(t, d, ask("queue_add", now, cashier, map[string]any{"first_name": "Sam", "service": "cut", "staff": "any"}))
 	seat := actionWithPrefix(t, run(t, d, ask("", now, cashier, nil)).Document, "seat_")
 	ans := run(t, d, ask(seat, now, cashier, nil))
-	has(t, ans.Document, "No chair is free yet. The earliest is 11:00 with Ana.")
+	has(t, ans.Document, "No one is free yet. The earliest is 11:00 with Ana.")
 	if len(f.queue) != 1 || len(f.rows) != 2 {
 		t.Fatal("seated onto a busy chair")
 	}
@@ -119,9 +119,9 @@ func TestQueue_NoChairAtAll(t *testing.T) {
 	f.queue = []Queued{{FirstName: "Sam", ServiceSKU: "cut", Walkin: engine.Walkin{ID: "w1", Seq: 1, Arrived: jan14(t, 9, 0), DurationMin: 30}}}
 	d := newDeps(f)
 	ans := run(t, d, ask("", jan14(t, 9, 0), cashier, nil))
-	has(t, ans.Document, "No chair free in the next days")
+	has(t, ans.Document, "No one is free in the next days")
 	ans = run(t, d, ask("seat_w1", jan14(t, 9, 0), cashier, nil))
-	has(t, ans.Document, "No chair free in the next days")
+	has(t, ans.Document, "No one is free in the next days")
 }
 
 func TestQueue_Drop(t *testing.T) {

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/universaltill/ut-plugin-page-appointments/src/engine"
+	"github.com/universaltill/ut-plugin-page-appointments/src/labels"
 )
 
 // userErrors are refusals the operator can act on; anything else is a store
@@ -17,7 +18,7 @@ var userErrors = []error{
 	engine.ErrDepositInvalid, engine.ErrAmountTooLarge,
 	ErrNameRequired, ErrNameTooLong, ErrNameInvalid,
 	errActorRequired, errSlotTaken, errDatePast, errTimeInvalid, errProviderMove, errNoStaff, errGone,
-	errAckRequired, errManagerRequired, errTypeUnknown,
+	errAckRequired, errManagerRequired, errTypeUnknown, errServiceNoPerson,
 	engine.ErrProtectedSlot, engine.ErrSlotTaken, engine.ErrOfferExpired, engine.ErrOutsideOnlineWindow,
 }
 
@@ -65,6 +66,15 @@ var verbs = map[string]verb{
 	"cancels": {name: "cancels", to: engine.CancelledByShop, confirm: true, label: "appt.cal.v.cancels", style: "danger", needsWhy: func(from engine.State) bool { return from == engine.InService }},
 }
 
+// verbText is a verb's button text; the person's cancel names them with
+// the label pack's word ("Patient cancels", "Customer cancels").
+func (e *env) verbText(v verb) string {
+	if v.to == engine.CancelledByClient {
+		return e.t.s(v.label, e.wordS(labels.Person))
+	}
+	return e.t.s(v.label)
+}
+
 // verbsFor lists the desk actions that make sense for a booking right now, in
 // button order. The engine still decides; this only avoids offering buttons
 // that must fail.
@@ -101,8 +111,8 @@ func (e *env) detail(b Booking, lead ...Component) *Document {
 	doc.Components = append(doc.Components,
 		heading(Lit(e.hm(b.Start)+" "+e.clientName(b))),
 		list(
-			e.t.lit("appt.cal.d_service", e.serviceNames(b)),
-			e.t.lit("appt.cal.d_staff", e.staffName(b.ResourceID)),
+			e.t.lit("appt.cal.d_labelled", e.wordS(labels.Service), e.serviceNames(b)),
+			e.t.lit("appt.cal.d_labelled", e.wordS(labels.Practitioner), e.staffName(b.ResourceID)),
 			e.t.lit("appt.cal.d_time", e.dateLabel(e.date(b.Start)), e.span(b)),
 			e.t.lit("appt.cal.d_state", e.stateLabel(b)),
 		))
@@ -116,7 +126,7 @@ func (e *env) detail(b Booking, lead ...Component) *Document {
 		if v.confirm {
 			act = "ask_"
 		}
-		doc.Components = append(doc.Components, button(act+v.name+"_"+tk, Key(v.label), v.style))
+		doc.Components = append(doc.Components, button(act+v.name+"_"+tk, Lit(e.verbText(v)), v.style))
 	}
 	if b.Source == "own" && (b.State == engine.Booked || b.State == engine.Confirmed) {
 		doc.Components = append(doc.Components, button("move_"+tk, Key("appt.cal.move"), "secondary"))
@@ -155,7 +165,7 @@ func (e *env) load1(tk string) (Booking, bool, error) {
 func (e *env) confirm(b Booking, v verb) *Document {
 	doc := &Document{Version: 1, Title: Key("appt.cal.confirm")}
 	tk := token(b.ID)
-	doc.Components = append(doc.Components, heading(e.t.lit("appt.cal.confirm_q", e.t.s(v.label), e.clientName(b), e.span(b))))
+	doc.Components = append(doc.Components, heading(e.t.lit("appt.cal.confirm_q", e.verbText(v), e.clientName(b), e.span(b))))
 	var fields []Component
 	if b.Source == "provider" && (v.to == engine.NoShow || v.to == engine.CancelledByShop || v.to == engine.CancelledByClient) {
 		doc.Components = append(doc.Components, notice("warn", Key("appt.cal.provider_charge")))
@@ -166,9 +176,9 @@ func (e *env) confirm(b Booking, v verb) *Document {
 		fields = append(fields, field("reason", Key("appt.cal.reason"), "text", true, nil, nil))
 	}
 	if len(fields) > 0 {
-		doc.Components = append(doc.Components, form("do_"+v.name+"_"+tk, Key(v.label), fields...))
+		doc.Components = append(doc.Components, form("do_"+v.name+"_"+tk, Lit(e.verbText(v)), fields...))
 	} else {
-		doc.Components = append(doc.Components, button("do_"+v.name+"_"+tk, Key(v.label), v.style))
+		doc.Components = append(doc.Components, button("do_"+v.name+"_"+tk, Lit(e.verbText(v)), v.style))
 	}
 	doc.Components = append(doc.Components, button("open_"+tk, Key("appt.cal.back"), "secondary"))
 	return doc
@@ -232,7 +242,7 @@ func (e *env) do(a Ask, v verb, b Booking) (*Document, error) {
 		}
 		return nil, err
 	}
-	msg := notice("info", e.t.lit("appt.cal.done", e.t.s(v.label), e.clientName(b)))
+	msg := notice("info", e.t.lit("appt.cal.done", e.verbText(v), e.clientName(b)))
 	if next.State == engine.CancelledByClient || next.State == engine.CancelledByShop {
 		// The freed time goes to the waiting list now (the offer shows on
 		// the waiting-list page; staff call the person). The cancel is

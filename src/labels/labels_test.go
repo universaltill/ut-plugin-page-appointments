@@ -135,3 +135,46 @@ func TestGuard_NoVerticalWordsInEngineOrStore(t *testing.T) {
 		}
 	}
 }
+
+// Hand test round 2 (2026-12-16): the calendar screens (appt.cal.*, and the
+// replica's appt.replica.*) take who serves and who is served from the label
+// pack, so their own English text never says Staff or Client; a pack says
+// Barber, Stylist, Patient... A new hard-coded "Staff" header fails here.
+func TestGuard_CalendarTextHasNoStaffOrClientWords(t *testing.T) {
+	bad := regexp.MustCompile(`(?i)\b(staff|client|clients|barbers?|stylists?|patients?)\b`)
+	for k, v := range locales.Bundles()["en"] {
+		if !strings.HasPrefix(k, "appt.cal.") && !strings.HasPrefix(k, "appt.replica.") {
+			continue
+		}
+		if m := bad.FindString(v); m != "" {
+			t.Errorf("%s = %q says %q: use the label pack's word", k, v, m)
+		}
+	}
+}
+
+// The calendar source never draws a label-pack noun from a fixed key: the
+// retired keys appt.cal.staff, appt.cal.service and the "Client" column are
+// gone from the screens that know the shop's pack.
+func TestGuard_CalendarScreensUsePackWords(t *testing.T) {
+	retired := regexp.MustCompile(`"appt\.cal\.(staff|service|d_staff|d_service)"`)
+	files, err := filepath.Glob("../calendar/*.go")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no calendar sources: %v", err)
+	}
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m := retired.FindString(string(b)); m != "" {
+			t.Errorf("%s uses %s: draw the label pack's word (env.word)", f, m)
+		}
+		// only the replica (no pack: it has no settings) may name the Name column key
+		if !strings.HasSuffix(f, "replica.go") && strings.Contains(string(b), `"appt.cal.col_client"`) {
+			t.Errorf("%s uses appt.cal.col_client: draw labels.Person", f)
+		}
+	}
+}

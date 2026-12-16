@@ -36,6 +36,9 @@ var (
 	ErrDepositReserved = errors.New("deposit_reserved")
 	ErrInvalidInput    = errors.New("invalid_input")
 	ErrIDExists        = errors.New("id_exists")
+	// ErrServiceNoPerson: a service that needs a room, chair or equipment
+	// must also need a person who serves (engine.LedByPerson).
+	ErrServiceNoPerson = errors.New("service_no_person")
 )
 
 // ValidateFirstName trims the name and checks it: at most 40 characters, no

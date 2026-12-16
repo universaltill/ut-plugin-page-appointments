@@ -25,7 +25,7 @@ func (h *Handler) build(ctx context.Context, view, locale, resource string, n *N
 	case ViewServices:
 		doc, err = h.servicesDoc(ctx, locale)
 	case ViewHours:
-		doc, err = h.hoursDoc(ctx, resource)
+		doc, err = h.hoursDoc(ctx, locale, resource)
 	case ViewTimeOff:
 		doc, err = h.timeOffDoc(ctx, locale)
 	case ViewSettings:
@@ -136,6 +136,7 @@ func (h *Handler) servicesDoc(ctx context.Context, locale string) (Document, err
 		names[r.ID] = r.DisplayName
 	}
 	cs := []Component{paragraph("appointments.admin.services.intro")}
+	cs = append(cs, serviceWarnings(locale, svcs, rs)...)
 	if len(svcs) == 0 {
 		cs = append(cs, EmptyState{Type: "empty_state", Title: K("appointments.admin.services.empty.title")})
 	} else {
@@ -188,7 +189,7 @@ func weekdayKey(d time.Weekday) string { return "appointments.admin.weekday." + 
 
 func clock(min int) string { return fmt.Sprintf("%02d:%02d", min/60, min%60) }
 
-func (h *Handler) hoursDoc(ctx context.Context, resourceID string) (Document, error) {
+func (h *Handler) hoursDoc(ctx context.Context, locale, resourceID string) (Document, error) {
 	rs, err := h.Repo.Resources(ctx)
 	if err != nil {
 		return Document{}, err
@@ -239,6 +240,7 @@ func (h *Handler) hoursDoc(ctx context.Context, resourceID string) (Document, er
 		Field{Name: "resource", Label: K("appointments.admin.hours.field.resource"), Kind: "select", Options: resourceOptions(rs, false), Value: cur.ID},
 		Field{Name: "weekday", Label: K("appointments.admin.hours.field.weekday"), Kind: "select", Options: wdOpts, Value: "1"},
 	))
+	cs = append(cs, timingSection(locale, rs, cur, wdOpts)...)
 	return newDoc(kTitleHours, cs...), nil
 }
 

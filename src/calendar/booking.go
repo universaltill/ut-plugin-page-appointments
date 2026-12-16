@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/universaltill/ut-plugin-page-appointments/src/engine"
+	"github.com/universaltill/ut-plugin-page-appointments/src/labels"
 )
 
 // Errors of the calendar layer (wire codes map to appt.cal.err.<code>).
@@ -19,6 +20,9 @@ var (
 	errProviderMove  = errors.New("provider_move")
 	errNoStaff       = errors.New("no_staff")
 	errTypeUnknown   = errors.New("type_unknown")
+	// errServiceNoPerson: a service stored in an older shape needs a place
+	// but no person, so no time can ever be found (engine.LedByPerson).
+	errServiceNoPerson = errors.New("service_no_person")
 )
 
 const (
@@ -39,6 +43,10 @@ type bookingForm struct {
 	slots    []engine.VisitSlot
 	showAll  bool
 	typ      string // appointment type code ("" none)
+	// moveLead is the lead of the booking being moved: offered even when it
+	// is no longer "who" (a 0.4 chair in a shop that has since added a
+	// person), so its bookings still move (review M1).
+	moveLead string
 }
 
 func (e *env) bookableStaff() []Staff {
@@ -51,13 +59,37 @@ func (e *env) bookableStaff() []Staff {
 	return out
 }
 
-// leadStaff are the resources a booking can be made with: people and the
-// 0.4 bookables (chairs). A room or a piece of equipment is never "who" a
-// person books; the search adds it to the visit (engine v2).
+// isWho is the "who serves" rule of every Staff picker (New booking, move,
+// queue, waiting list; hand test 2026-12-16): a person (practitioner, or the
+// 0.4 kind staff) serves. A chair is a place, like a room or equipment, and
+// an engine-v2 search adds it to the visit; it is never "who". The one
+// exception keeps a 0.4 shop working: a shop with no person at all
+// modelled its chairs as what is booked, so there a chair is still "who"
+// (for 0.4 services: a v2 service must name a person, engine.LedByPerson).
+// A booking already led by a chair still moves on that chair (moveLead).
+func (e *env) isWho(s Staff) bool {
+	if engine.IsPerson(s.Kind) {
+		return true
+	}
+	return s.Kind == engine.ResourceChair && !e.hasPerson()
+}
+
+// hasPerson reports whether the shop has any own person, active or not (a
+// shop whose people are all off today must not start serving on chairs).
+func (e *env) hasPerson() bool {
+	for _, s := range e.staff {
+		if !s.ProviderMastered && engine.IsPerson(s.Kind) {
+			return true
+		}
+	}
+	return false
+}
+
+// leadStaff are the resources a booking can be made with (isWho).
 func (e *env) leadStaff() []Staff {
 	var out []Staff
 	for _, s := range e.bookableStaff() {
-		if s.Kind != engine.ResourceRoom && s.Kind != engine.ResourceEquipment {
+		if e.isWho(s) {
 			out = append(out, s)
 		}
 	}
@@ -151,14 +183,21 @@ func (e *env) slotOptions(slots []engine.VisitSlot) ([]Component, bool) {
 func (e *env) form(f bookingForm) []Component {
 	var out []Component
 	staffOpts := make([]Component, 0, len(e.staff))
+	listed := false
 	for _, s := range e.leadStaff() {
 		staffOpts = append(staffOpts, option(s.ID, Lit(s.Name)))
+		listed = listed || s.ID == f.moveLead
+	}
+	if f.moveLead != "" && !listed {
+		if s, ok := e.staffByID(f.moveLead); ok && s.Active && !s.ProviderMastered {
+			staffOpts = append(staffOpts, option(s.ID, Lit(s.Name)))
+		}
 	}
 	var fields []Component
-	fields = append(fields, field("staff", Key("appt.cal.staff"), "select", true, nonEmpty(f.staffID, staffOpts), staffOpts))
+	fields = append(fields, field("staff", e.word(labels.Practitioner), "select", true, nonEmpty(f.staffID, staffOpts), staffOpts))
 	if f.moveID == "" {
 		svcOpts := e.activeServiceOptions()
-		fields = append(fields, field("service", Key("appt.cal.service"), "select", true, nonEmpty(f.sku, svcOpts), svcOpts))
+		fields = append(fields, field("service", e.word(labels.Service), "select", true, nonEmpty(f.sku, svcOpts), svcOpts))
 	}
 	fields = append(fields, field("date", Key("appt.cal.date"), "select", true, isoDate(f.date), e.dateOptions(f.date)))
 	if f.moveID == "" {
@@ -390,6 +429,9 @@ func (e *env) pick(a Ask, moveID string) (picked, error) {
 		if !svc.Active {
 			return p, engine.ErrInactiveService
 		}
+		if !engine.LedByPerson(svc.Service) {
+			return p, errServiceNoPerson
+		}
 		t, err := e.findType(formStr(a.Form, "type"))
 		if err != nil {
 			return p, err
@@ -401,7 +443,8 @@ func (e *env) pick(a Ask, moveID string) (picked, error) {
 		p.svc = svc
 	}
 	s, ok := e.staffByID(formStr(a.Form, "staff"))
-	if !ok || !s.Active || s.ProviderMastered || s.Kind == engine.ResourceRoom || s.Kind == engine.ResourceEquipment {
+	keep := p.moveOld != nil && s.ID == p.moveOld.ResourceID // review M1
+	if !ok || !s.Active || s.ProviderMastered || (!e.isWho(s) && !keep) {
 		return p, engine.ErrResourceNotEligible
 	}
 	p.staff = s
@@ -417,7 +460,11 @@ func (e *env) pick(a Ask, moveID string) (picked, error) {
 }
 
 func (p picked) formFor(submit string, moveID string) bookingForm {
-	return bookingForm{submit: submit, moveID: moveID, staffID: p.staff.ID, sku: p.svc.SKU, date: p.date, name: p.name, typ: p.typ}
+	f := bookingForm{submit: submit, moveID: moveID, staffID: p.staff.ID, sku: p.svc.SKU, date: p.date, name: p.name, typ: p.typ}
+	if p.moveOld != nil {
+		f.moveLead = p.moveOld.ResourceID
+	}
+	return f
 }
 
 // findTimes is the first step: it validates the choice and shows the free
@@ -528,7 +575,7 @@ func (e *env) moveStart(id string, date engine.Date, lead ...Component) (*Docume
 		return e.dayDocument(e.date(old.Start), e.errNotice(errProviderMove))
 	}
 	p := picked{moveOld: &old, name: old.FirstName}
-	f := bookingForm{submit: "findmove_" + token(id), moveID: id, staffID: old.ResourceID, date: e.date(old.Start)}
+	f := bookingForm{submit: "findmove_" + token(id), moveID: id, staffID: old.ResourceID, date: e.date(old.Start), moveLead: old.ResourceID}
 	if before(f.date, e.today()) {
 		f.date = e.today()
 	}

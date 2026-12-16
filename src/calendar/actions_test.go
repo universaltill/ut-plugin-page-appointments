@@ -128,7 +128,7 @@ func TestCreate_OverrideNeedsManagerPolicyReasonActor(t *testing.T) {
 	// an overlap shows the override fields to a manager when the shop allows it
 	f, d = setup(true)
 	ans := run(t, d, ask("create", now8(), manager, createForm("st1", "cut", "2026-01-14", "Ana", iso(jan14(t, 10, 15)))))
-	has(t, ans.Document, "Do not write client or health details")
+	has(t, ans.Document, "Do not write personal or health details")
 	if got := strings.Join(fieldNames(ans.Document), ","); !strings.Contains(got, "override_reason") {
 		t.Fatalf("%s", got)
 	}
@@ -356,13 +356,13 @@ func TestTransitions_NoShowGraceAndProviderConfirm(t *testing.T) {
 	}
 	// provider: the confirm dialog warns and demands the tick
 	pc := run(t, d, ask("ask_noshow_p", at, cashier, nil)).Document
-	has(t, pc, "The provider may charge the client")
+	has(t, pc, "The provider may charge for this booking")
 	if got := strings.Join(fieldNames(pc), ","); got != "ack" {
 		t.Fatalf("%s", got)
 	}
 	// posting do_ without the tick shows the dialog again and writes nothing
 	again := run(t, d, ask("do_noshow_p", at, cashier, map[string]any{"ack": false})).Document
-	has(t, again, "The provider may charge the client")
+	has(t, again, "The provider may charge for this booking")
 	if f.rows["p"].State != engine.Booked {
 		t.Fatal("provider no-show without the confirm")
 	}
@@ -390,7 +390,7 @@ func TestTransitions_UndoNoShow(t *testing.T) {
 	}
 	// the manager needs a reason
 	conf := run(t, d, ask("ask_unns_a", now, manager, nil)).Document
-	has(t, conf, "Do not write client or health details")
+	has(t, conf, "Do not write personal or health details")
 	if got := strings.Join(fieldNames(conf), ","); got != "reason" {
 		t.Fatal(got)
 	}

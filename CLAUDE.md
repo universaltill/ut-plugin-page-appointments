@@ -22,7 +22,10 @@ writer). Manifest contract: ut-docs `reference/plugin-manifest.md`.
   `calendar.SlotRuler` and `calendar.Waitlister` on migration 0005.
 - `src/labels` — vertical label packs (ut-docs#8354): neutral nouns and states
   mapped to locale keys per pack. Vertical words live only in `locales/`;
-  `labels_test.go` guards `src/engine` and `src/store`.
+  `labels_test.go` guards `src/engine` and `src/store`, and keeps
+  Staff/Client words out of the calendar's `appt.cal.*` text (screens draw
+  the pack's words through `env.word`). Who serves is `calendar.env.isWho`
+  (people only; chairs only in a person-less 0.4 shop).
 - `src/contract` — pure appointment-v2 contract: wire shapes, v1/v2
   negotiation and downgrade, neutral kinds, extension-field declarations
   (sensitivity `health`/`special` refused; also a CHECK in migration 0005).

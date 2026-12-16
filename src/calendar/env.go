@@ -163,7 +163,7 @@ func (e *env) staffName(id string) string {
 
 func (e *env) clientName(b Booking) string {
 	if b.FirstName == "" {
-		return e.t.s("appt.cal.walkin_client")
+		return e.wordS(labels.Walkin)
 	}
 	return b.FirstName
 }

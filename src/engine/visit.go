@@ -238,6 +238,56 @@ func VisitAvailability(loc *time.Location, day Date, resources []Resource, rq Re
 	return out, nil
 }
 
+// VisitAt places a visit at one exact start (a walk-in seated now, off the
+// slot grid): the first lead candidate that fits, then the lowest free id of
+// each further requirement, as VisitAvailability does. ok false: nothing
+// fits at that start. Errors as VisitAvailability (invalid request, invalid
+// segments, a requirement shape that cannot be met). Working hours, breaks,
+// time off and existing holds apply; protected blocks and online rules do
+// not (a walk-in seated at the desk, as the 0.4 seat never checked them;
+// review M2, owner decision open).
+func VisitAt(loc *time.Location, day Date, resources []Resource, rq Request,
+	existing []Appointment, start time.Time) (VisitSlot, bool, error) {
+	if _, _, err := rq.shape(); err != nil {
+		return VisitSlot{}, false, err
+	}
+	segs, err := visitSegments(rq.Lines)
+	if err != nil {
+		return VisitSlot{}, false, err
+	}
+	needs, err := visitNeeds(rq.Services, resources)
+	if err != nil {
+		return VisitSlot{}, false, err
+	}
+	for _, n := range needs {
+		if len(n.cands) == 0 {
+			return VisitSlot{}, false, nil
+		}
+	}
+	busy := map[string][]span{}
+	for _, a := range Current(existing) {
+		if !a.State.Holds() {
+			continue
+		}
+		for _, h := range HoldsOf(a) {
+			busy[h.ResourceID] = append(busy[h.ResourceID], span{h.Start, h.End})
+		}
+	}
+	wins := map[string][]span{}
+	for _, n := range needs {
+		for _, r := range n.cands {
+			wins[r.ID] = windowsOn(loc, day, r)
+		}
+	}
+	for _, lead := range needs[0].cands {
+		if slot, ok := assign(start, segs, lead, needs[1:], wins, busy); ok {
+			slot.End, slot.BufferMin = VisitShape(start, segs)
+			return slot, true, nil
+		}
+	}
+	return VisitSlot{}, false, nil
+}
+
 // assign places the lead and then each further requirement on its first
 // free candidate. Requirements have distinct, non-empty kinds (visitNeeds),
 // so their candidate sets are disjoint and greedy choice is exact; the used

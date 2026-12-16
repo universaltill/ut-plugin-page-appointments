@@ -3,6 +3,7 @@ package admin
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -119,6 +120,47 @@ func needsText(locale string, s engine.Service) string {
 		}
 	}
 	return strings.Join(out, ", ")
+}
+
+// serviceWarnings names every active service that can never be booked
+// (hand test 2026-12-16): one stored in an older shape that needs a place but
+// no person (engine.LedByPerson; saving that shape is now refused), or one
+// that needs a kind no active resource has. Without this the booking form
+// only said "No free time".
+func serviceWarnings(locale string, svcs []engine.Service, rs []store.ResourceRecord) []Component {
+	var out []Component
+	for _, s := range svcs {
+		if !s.Active {
+			continue
+		}
+		if !engine.LedByPerson(s) {
+			out = append(out, Notice{Type: "notice", Level: "warn",
+				Text: L(fmt.Sprintf(cell(locale, "appointments.admin.services.warn_no_person"), s.SKU))})
+			continue
+		}
+		for _, q := range s.Requires {
+			found := false
+			for _, r := range rs {
+				kind := r.Kind == q.Kind || (engine.IsPerson(q.Kind) && engine.IsPerson(r.Kind))
+				found = found || (r.Active && kind && (len(q.ResourceIDs) == 0 || contains(q.ResourceIDs, r.ID)))
+			}
+			if !found {
+				out = append(out, Notice{Type: "notice", Level: "warn",
+					Text: L(fmt.Sprintf(cell(locale, "appointments.admin.services.warn_no_kind"), s.SKU,
+						cell(locale, "appointments.admin.resources.kind."+q.Kind)))})
+			}
+		}
+	}
+	return out
+}
+
+func contains(xs []string, x string) bool {
+	for _, v := range xs {
+		if v == x {
+			return true
+		}
+	}
+	return false
 }
 
 func (h *Handler) saveType(ctx context.Context, f formValues) error {

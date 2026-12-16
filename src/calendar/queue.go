@@ -20,17 +20,16 @@ func ceilMinute(t time.Time) time.Time {
 	return r
 }
 
-// servesWalkIns reports whether a resource can be "who" serves a walk-in: a
-// person, or a 0.4 chair. A room or a piece of equipment never serves anyone
-// (hand test 2026-12-16: a walk-in was estimated on the "Colour room").
-func servesWalkIns(s Staff) bool {
-	return s.Kind != engine.ResourceRoom && s.Kind != engine.ResourceEquipment && s.Kind != "other"
-}
+// servesWalkIns reports whether a resource can be "who" serves a walk-in:
+// the isWho rule. A room, chair (in a shop with people) or piece of equipment
+// never serves anyone (hand test 2026-12-16: a walk-in was estimated on the
+// "Colour room", then on the "Backwash chair").
+func (e *env) servesWalkIns(s Staff) bool { return e.isWho(s) }
 
 func (e *env) resources() []engine.Resource {
 	out := make([]engine.Resource, 0, len(e.staff))
 	for _, s := range e.staff {
-		if servesWalkIns(s) {
+		if e.servesWalkIns(s) {
 			out = append(out, s.Resource)
 		}
 	}
@@ -96,7 +95,7 @@ func (e *env) estimates(q []Queued) ([]engine.Estimate, error) {
 
 func (e *env) queueName(w Queued) string {
 	if w.FirstName == "" {
-		return e.t.s("appt.cal.walkin_client")
+		return e.wordS(labels.Walkin)
 	}
 	return w.FirstName
 }
@@ -197,7 +196,7 @@ func (e *env) queueForm() Component {
 	}
 	chairs := []Component{option(anyStaff, e.word(labels.AnyResource))}
 	for _, s := range e.staff {
-		if s.Active && servesWalkIns(s) {
+		if s.Active && e.servesWalkIns(s) {
 			chairs = append(chairs, option(s.ID, Lit(s.Name)))
 		}
 	}
@@ -229,7 +228,7 @@ func (e *env) queueAdd(a Ask) (*Document, error) {
 	}
 	var ids []string
 	if sid := formStr(a.Form, "staff"); sid != "" && sid != anyStaff {
-		if s, ok := e.staffByID(sid); !ok || !s.Active || !servesWalkIns(s) {
+		if s, ok := e.staffByID(sid); !ok || !s.Active || !e.servesWalkIns(s) {
 			return e.dayDocument(e.today(), e.errNotice(engine.ErrInvalid))
 		}
 		ids = []string{sid}
@@ -306,6 +305,20 @@ func (e *env) queueSeat(tk string) (*Document, error) {
 			Lines: []engine.Line{{SKU: w.ServiceSKU, Name: svc.Name, Qty: 1, Amount: svc.Price,
 				DurationMin: w.DurationMin, BufferMin: w.BufferMin}},
 		}
+		who := e.staffName(est.ResourceID)
+		if isV2(svc.Service) {
+			// An engine-v2 service also holds its room, chair or equipment
+			// (hand test 2026-12-16): placed at this exact start, or not
+			// seated at all.
+			placed, names, ok, err := e.seatPlan(est, svc, &draft)
+			if err != nil {
+				return e.dayDocument(e.today(), e.errNotice(err))
+			}
+			if !ok {
+				return e.dayDocument(e.today(), notice("warn", e.t.lit("appt.cal.q_place_busy", who)))
+			}
+			draft, who = placed, names
+		}
 		walk, ev, err := engine.NewWalkIn(draft, e.op.ActorID(), e.now, e.deps.IDs)
 		if err != nil {
 			return e.dayDocument(e.today(), e.errNotice(err))
@@ -325,9 +338,49 @@ func (e *env) queueSeat(tk string) (*Document, error) {
 			}
 			return nil, err
 		}
-		return e.dayDocument(e.date(est.Start), notice("info", e.t.lit("appt.cal.q_seated", e.queueName(w), e.staffName(est.ResourceID))))
+		return e.dayDocument(e.date(est.Start), notice("info", e.t.lit("appt.cal.q_seated", e.queueName(w), who)))
 	}
 	return e.dayDocument(e.today(), e.errNotice(errGone))
+}
+
+// seatPlan places an engine-v2 walk-in at the estimated start with the
+// estimated person and the first free room, chair or equipment it needs
+// (engine.VisitAt): the draft gets the holds, the timing snapshot on its
+// line and the visit's end. names is "Ana · Room 2" for the notice. ok false:
+// what the service also needs is taken now.
+func (e *env) seatPlan(est engine.Estimate, svc ServiceInfo, draft *engine.Appointment) (engine.Appointment, string, bool, error) {
+	if !engine.LedByPerson(svc.Service) {
+		return engine.Appointment{}, "", false, errServiceNoPerson
+	}
+	rs, ok := e.searchResources(est.ResourceID, svc.Service)
+	if !ok {
+		return engine.Appointment{}, "", false, engine.ErrResourceNotEligible
+	}
+	req, line := e.request(svc)
+	from, to := e.bounds(e.date(est.Start))
+	bs, err := e.deps.Store.Bookings(from.Add(-24*time.Hour), to.Add(24*time.Hour))
+	if err != nil {
+		return engine.Appointment{}, "", false, err
+	}
+	// only the estimated person leads
+	req.Services[0].All, req.Services[0].ResourceIDs = true, nil
+	v, ok, err := engine.VisitAt(e.loc, e.date(est.Start), rs, req, engineAppts(bs), est.Start)
+	if err != nil || !ok || v.Holds[0].ResourceID != est.ResourceID {
+		return engine.Appointment{}, "", false, err
+	}
+	a := *draft
+	a.Lines = []engine.Line{line}
+	a.Holds = v.Holds
+	a.End, a.BufferMin = v.End, v.BufferMin
+	names := e.staffName(est.ResourceID)
+	seen := map[string]bool{est.ResourceID: true}
+	for _, h := range v.Holds {
+		if !seen[h.ResourceID] {
+			seen[h.ResourceID] = true
+			names += " · " + e.staffName(h.ResourceID)
+		}
+	}
+	return a, names, true, nil
 }
 
 type clockAt struct{ t time.Time }

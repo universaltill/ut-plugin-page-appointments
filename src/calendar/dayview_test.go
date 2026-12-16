@@ -29,7 +29,7 @@ func TestDayView_TablePerStaffSortedWithLocalTimes(t *testing.T) {
 			t.Errorf("row %d time %v want %s", i, rows[i][0], w)
 		}
 	}
-	if rows[0][1] != "Ana" || rows[0][3] != "Confirmed" || rows[2][3] != "Cancelled by client" {
+	if rows[0][1] != "Ana" || rows[0][3] != "Confirmed" || rows[2][3] != "Customer cancelled" {
 		t.Errorf("%v", rows)
 	}
 	// the provider-mastered chair has no booking button but a heading
@@ -120,7 +120,7 @@ func TestDayView_EmptyAndNoStaffStates(t *testing.T) {
 	has(t, d, "Nobody is waiting")
 	f.staff = nil
 	d = run(t, newDeps(f), Ask{View: ViewDay, Locale: "en", Now: jan14(t, 8, 0)}).Document
-	has(t, d, "No staff set up")
+	has(t, d, "Nobody to book yet")
 }
 
 func TestDayView_ManyBookingsStayInsideLimits(t *testing.T) {

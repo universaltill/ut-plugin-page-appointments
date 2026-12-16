@@ -60,9 +60,11 @@ published until ADR-0221 is accepted and the owner enables publishing.
 - Label packs (ut-docs#8354): the shop picks the words its screens use
   (General, Salon, Barber, Clinic) on the Settings page; the default is
   General. A pack changes words only, never data; the engine and store hold
-  no vertical words (guard test in `src/labels`). The queue panel and the
-  board use the pack today; the older calendar screens still use their own
-  wording.
+  no vertical words (guard test in `src/labels`). Every till calendar screen
+  (day view, booking page, New booking, queue, waiting list, till overlay,
+  board) draws who serves, who is served, the service and the arrival states
+  from the pack; a guard test keeps "Staff" / "Client" out of the calendar's
+  own text. The replica page has no settings and uses neutral words.
 - Engine v2 (ut-docs#8341, #8342; `src/engine`, stored by migration 0005): service
   segments (active / processing / buffer; the catalogue item duration #8298
   as the default), several resources per visit (practitioner, room, chair,
@@ -91,6 +93,14 @@ published until ADR-0221 is accepted and the owner enables publishing.
   types with their own length, and protected times per person. Resource kinds
   now include practitioner, room, equipment and other; a service can have a
   waiting step, a last part and "Also needs" a room, chair or equipment.
+  A service that needs a place must also need a person (refused on save;
+  an older stored one is flagged on the Services page). The Hours page sets
+  breaks and rotating weeks (week 1, week 2...).
+- Who serves (hand test 2026-12-16): only people (practitioner, 0.4 staff)
+  appear in the Staff pickers and serve walk-ins; a chair is a place, like a
+  room. A shop with no person at all keeps its chairs as who (0.4 shops).
+  Seating a walk-in for a service that needs a room holds a free room, or
+  says it is taken. The board shows "from 09:00" for a wait over an hour.
 - `src/contract`: the appointment-v2 wire shapes, v1/v2 negotiation and
   downgrade, neutral kinds, extension fields (health-level fields refused).
 - Not yet: provider calendars, deposits, reminders, phone requests from a
