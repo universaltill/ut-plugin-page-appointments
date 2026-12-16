@@ -37,5 +37,6 @@ func main() {
 		Pub:          eventPub{},
 		Records:      app.HostRecords{},
 		ShopCurrency: hostview.ShopCurrency,
+		ShopName:     hostview.ShopName,
 	}))
 }

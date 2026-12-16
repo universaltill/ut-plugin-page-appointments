@@ -12,6 +12,12 @@ writer). Manifest contract: ut-docs `reference/plugin-manifest.md`.
 - `src/snapshot` — pure builder of the read-only `calendar` snapshot the main
   till publishes to replicas (ut-docs design 7207): closed key set, 60 KiB cap.
   Wired in `src/app/snapshot.go` (publish on change and on the 15-minute tick) and `src/calendar/replica.go` (read-only replica page).
+- `src/board` — pure builder of the queue board snapshot (ut-docs#8344): ticket
+  numbers and, per setting, initials or first names only; 8 KiB cap. Drawn by
+  `src/calendar/board.go` (view `appointments.board`, read-only).
+- `src/labels` — vertical label packs (ut-docs#8354): neutral nouns and states
+  mapped to locale keys per pack. Vertical words live only in `locales/`;
+  `labels_test.go` guards `src/engine` and `src/store`.
 - `src/store` — repository over a small `DB` interface, migrations
   (`src/store/migrations`, copied to `db/migrations` in the artifact), purge,
   queue, completion outbox, settings (incl. the dark `checkout_handoff`

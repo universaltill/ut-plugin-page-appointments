@@ -8,7 +8,9 @@ import (
 	"time"
 
 	"github.com/universaltill/ut-plugin-page-appointments/locales"
+	"github.com/universaltill/ut-plugin-page-appointments/src/board"
 	"github.com/universaltill/ut-plugin-page-appointments/src/engine"
+	"github.com/universaltill/ut-plugin-page-appointments/src/labels"
 	"github.com/universaltill/ut-plugin-page-appointments/src/store"
 )
 
@@ -297,10 +299,18 @@ func (h *Handler) settingsDoc(ctx context.Context) (Document, error) {
 		opts[i] = Option{Value: strconv.Itoa(v), Label: L(strconv.Itoa(v))}
 	}
 	num := func(n int) string { return strconv.Itoa(n) }
+	var packs, names []Option
+	for _, id := range labels.IDs() {
+		packs = append(packs, Option{Value: id, Label: K(labels.Get(id).NameKey())})
+	}
+	for _, m := range board.Modes() {
+		names = append(names, Option{Value: string(m), Label: K("appointments.admin.settings.board_names." + string(m))})
+	}
 	return newDoc(kTitleSettings,
 		paragraph("appointments.admin.settings.intro"),
 		paragraph("appointments.admin.settings.privacy"),
 		paragraph("appointments.admin.settings.checkout_handoff_help"),
+		paragraph("appointments.admin.settings.display_help"),
 		form(ActSaveSettings, "appointments.admin.save",
 			Field{Name: "slot_step_min", Label: K("appointments.admin.settings.field.slot_step"), Kind: "select", Options: opts, Value: num(s.SlotStepMin)},
 			Field{Name: "no_show_grace_min", Label: K("appointments.admin.settings.field.no_show_grace"), Kind: "number", Required: true, Value: num(s.NoShowGraceMin)},
@@ -311,6 +321,8 @@ func (h *Handler) settingsDoc(ctx context.Context) (Document, error) {
 			Field{Name: "retention_days", Label: K("appointments.admin.settings.field.retention"), Kind: "number", Required: true, Value: num(s.RetentionDays)},
 			Field{Name: "shop_zone", Label: K("appointments.admin.settings.field.zone"), Kind: "text", Required: true, Value: s.ShopZone},
 			Field{Name: "currency", Label: K("appointments.admin.settings.field.currency"), Kind: "text", Required: true, Value: s.Currency},
+			Field{Name: "label_pack", Label: K("appointments.admin.settings.field.label_pack"), Kind: "select", Options: packs, Value: s.LabelPack},
+			Field{Name: "board_names", Label: K("appointments.admin.settings.field.board_names"), Kind: "select", Options: names, Value: s.BoardNames},
 		),
 	), nil
 }

@@ -59,6 +59,9 @@ type Deps struct {
 	// ShopCurrency reads the till's currency (shop.context.v2); nil skips the
 	// first-run seeding of the plugin's currency setting.
 	ShopCurrency func() (string, error)
+	// ShopName reads the shop's name (shop.context.v2) for the queue board
+	// title; nil or an error shows the board's own title.
+	ShopName func() (string, error)
 	// Records is the plugin-records channel for the replica snapshot; nil
 	// disables it.
 	Records Records
@@ -151,7 +154,7 @@ func handle(d Deps, ev plugin.Event) (any, error) {
 		}
 		st := &adapter.Desk{Store: &adapter.Store{Ctx: ctx, Repo: repo, Catalogue: d.Catalogue, OriginTill: OriginTill},
 			Proc: proc, Source: d.Receipts}
-		deps := calendar.Deps{Store: st, IDs: ids, Route: "/plugin/appointments"}
+		deps := calendar.Deps{Store: st, IDs: ids, Route: "/plugin/appointments", ShopName: shopName(d)}
 		a := calendar.Ask{View: p.View, Form: p.Form, Params: p.Params, Locale: p.Locale, Operator: p.Operator, Now: now}
 		if ev.Type == evActionAsk {
 			a.Action = p.Action
@@ -188,7 +191,22 @@ func handle(d Deps, ev plugin.Event) (any, error) {
 }
 
 func isCalendar(view string) bool {
-	return view == calendar.ViewDay || view == calendar.ViewToday || view == calendar.ViewTill
+	return view == calendar.ViewDay || view == calendar.ViewToday || view == calendar.ViewTill || view == calendar.ViewBoard
+}
+
+// shopName adapts the host's shop name for the board title: an error (the
+// host refused the view) shows the board's own title, never an error page.
+func shopName(d Deps) func() string {
+	if d.ShopName == nil {
+		return nil
+	}
+	return func() string {
+		n, err := d.ShopName()
+		if err != nil {
+			return ""
+		}
+		return n
+	}
 }
 
 func toAdminOperator(o *calendar.Operator) *admin.Operator {

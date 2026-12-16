@@ -40,6 +40,26 @@ published until ADR-0221 is accepted and the owner enables publishing.
   and do not publish this version until core has an overlay-only page entry
   (ut-docs#7487). The hook also means the till starts this plugin on every
   completed sale, switch on or off (it returns at once when off).
+- Queue board (ut-docs#8344, route A): staff call walk-ins from the queue
+  panel ("Call next", "Call N", "Call N again", "Skip N"); ticket numbers come
+  from a daily counter and never repeat within a business day. The read-only
+  page `appointments.board` (menu "Queue board", `/plugin/appointments/board`)
+  is for a screen customers see, for example a window on the till's second
+  monitor or HDMI TV: now calling (ticket, initial and the practitioner or
+  place), the next five with an estimated wait, and when it was drawn. It
+  shows a ticket number plus, per the Settings page, nothing, a first initial
+  (default) or a first name: never a surname, phone or service. Calls are
+  stored without names (migration 0004) and purged with the queue each day.
+  It refreshes when someone presses Refresh: the view format has no timed
+  refresh yet (core proposal in the build notes). The cloud screen link
+  (route B) is a later slice; `src/board` already builds its bounded
+  (<= 8 KiB) snapshot.
+- Label packs (ut-docs#8354): the shop picks the words its screens use
+  (General, Salon, Barber, Clinic) on the Settings page; the default is
+  General. A pack changes words only, never data; the engine and store hold
+  no vertical words (guard test in `src/labels`). The queue panel and the
+  board use the pack today; the older calendar screens still use their own
+  wording.
 - Not yet: provider calendars, deposits, reminders, phone requests from a
   replica (#7121), `min_pos_version` (set at release to the first stable till
   with ut-docs#7206 and universal-till#2811).

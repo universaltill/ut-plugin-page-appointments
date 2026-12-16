@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/universaltill/ut-plugin-page-appointments/src/engine"
+	"github.com/universaltill/ut-plugin-page-appointments/src/labels"
 )
 
 // anyStaff is the select value for "first free chair".
@@ -101,15 +102,20 @@ func (e *env) queuePanel() ([]Component, error) {
 		return nil, err
 	}
 	out := []Component{heading(Key("appt.cal.queue"))}
+	calls, by, err := e.queueCalls(q)
+	if err != nil {
+		return nil, err
+	}
+	out = append(out, calls...)
 	if len(q) == 0 {
 		out = append(out, emptyState(Key("appt.cal.q_empty"), Key("appt.cal.q_empty_body")))
 	} else {
 		rows := make([][]any, len(q))
 		for i, w := range q {
-			rows[i] = []any{float64(i + 1), e.queueName(w), e.serviceLabel(w.ServiceSKU), e.estimateText(ests[i])}
+			rows[i] = []any{float64(w.Seq), e.queueRowName(w, by), e.serviceLabel(w.ServiceSKU), e.estimateText(ests[i])}
 		}
 		out = append(out, table(
-			[]Component{Key("appt.cal.q_pos"), Key("appt.cal.col_client"), Key("appt.cal.col_service"), Key("appt.cal.q_estimate")},
+			[]Component{Key("appt.cal.q_pos"), e.word(labels.Person), e.word(labels.Service), Key("appt.cal.q_estimate")},
 			[]string{"number", "text", "text", "text"}, rows))
 		for i, w := range q {
 			tk := token(w.ID)
@@ -129,6 +135,19 @@ func (e *env) queuePanel() ([]Component, error) {
 		out = append(out, f)
 	}
 	return out, nil
+}
+
+// queueRowName is the staff table's name cell, marked when the entry was
+// called or skipped.
+func (e *env) queueRowName(w Queued, by map[string]Call) string {
+	c, ok := by[w.ID]
+	switch {
+	case !ok:
+		return e.queueName(w)
+	case c.Skipped:
+		return e.t.s("appt.cal.q_row_skipped", e.queueName(w))
+	}
+	return e.t.s("appt.cal.q_row_called", e.queueName(w))
 }
 
 func (e *env) serviceLabel(sku string) string {
@@ -153,7 +172,7 @@ func (e *env) queueForm() Component {
 	if len(svcs) == 0 {
 		return nil
 	}
-	chairs := []Component{option(anyStaff, Key("appt.cal.q_any_chair"))}
+	chairs := []Component{option(anyStaff, e.word(labels.AnyResource))}
 	for _, s := range e.staff {
 		if s.Active {
 			chairs = append(chairs, option(s.ID, Lit(s.Name)))
@@ -161,8 +180,8 @@ func (e *env) queueForm() Component {
 	}
 	return form("queue_add", Key("appt.cal.q_add"),
 		field("first_name", Key("appt.cal.first_name_only"), "text", false, nil, nil),
-		field("service", Key("appt.cal.service"), "select", true, nil, svcs),
-		field("staff", Key("appt.cal.staff"), "select", true, anyStaff, chairs))
+		field("service", e.word(labels.Service), "select", true, nil, svcs),
+		field("staff", e.word(labels.Practitioner), "select", true, anyStaff, chairs))
 }
 
 func (e *env) nextSeq(q []Queued) int64 {
@@ -196,8 +215,16 @@ func (e *env) queueAdd(a Ask) (*Document, error) {
 	if err != nil {
 		return nil, err
 	}
+	seq := e.nextSeq(q)
+	if qc, ok := e.caller(); ok {
+		// the daily counter: a ticket number is never handed out twice a day,
+		// even after every walk-in was seated and the queue emptied
+		if seq, err = qc.NextTicket(seq - 1); err != nil {
+			return nil, err
+		}
+	}
 	w := Queued{FirstName: name, ServiceSKU: svc.SKU, Walkin: engine.Walkin{
-		ID: e.deps.IDs(), Seq: e.nextSeq(q), Arrived: e.now,
+		ID: e.deps.IDs(), Seq: seq, Arrived: e.now,
 		DurationMin: svc.DurationMin, BufferMin: svc.BufferMin, ResourceIDs: ids,
 	}}
 	if err := e.deps.Store.Commit(Change{Enqueue: &w}); err != nil {

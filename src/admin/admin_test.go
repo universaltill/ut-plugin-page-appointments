@@ -336,6 +336,7 @@ func TestLocale_EveryKeyDefinedAndUsed(t *testing.T) {
 	// keys the manifest names (entry label, retention reason); scripts/validate.sh checks they exist
 	used["appointments.nav.today"] = true
 	used["appointments.nav.till"] = true
+	used["appointments.nav.board"] = true
 	used["appointments.retention.reason"] = true
 	var missing, unused []string
 	for k := range used {
@@ -345,6 +346,11 @@ func TestLocale_EveryKeyDefinedAndUsed(t *testing.T) {
 	}
 	for k := range en {
 		if strings.HasPrefix(k, "appt.") {
+			continue
+		}
+		// label-pack words: labels.TestEveryPackHasEveryKey keeps them complete,
+		// the calendar draws the selected pack's words
+		if strings.HasPrefix(k, "appointments.label.") && !strings.HasSuffix(k, ".name") {
 			continue
 		}
 		if !used[k] {
@@ -563,6 +569,42 @@ func TestTimeOff_FixedReasonsOnly(t *testing.T) {
 	wantNotice(t, act(t, h, admin.ViewTimeOff, admin.ActRemoveTimeOff, map[string]any{"entry": tos[0].ID}), "info", "appointments.admin.saved")
 	if tos, _ = repo.TimeOff(ctx, ""); len(tos) != 1 {
 		t.Fatal(tos)
+	}
+}
+
+// ut-docs#8344/#8354: the shop picks its label pack and how the queue board
+// names people; the defaults are generic and initials; an unknown value is
+// refused; an older form without the fields keeps the stored values.
+func TestSettings_LabelPackAndBoardNames(t *testing.T) {
+	h, repo := newHandler(t)
+	b, _ := json.Marshal(view(t, h, admin.ViewSettings, ""))
+	for _, want := range []string{`"name":"label_pack"`, `"value":"generic"`, `"name":"board_names"`, `"value":"initial"`,
+		"appointments.label.clinic.name", "appointments.admin.settings.board_names.first", "appointments.admin.settings.display_help"} {
+		if !strings.Contains(string(b), want) {
+			t.Fatalf("settings page lacks %s: %s", want, b)
+		}
+	}
+	form := map[string]any{"slot_step_min": "15", "no_show_grace_min": "15", "late_cancel_hours": "24", "overrun_min": "10",
+		"retention_days": "90", "shop_zone": "Europe/London", "currency": "GBP", "label_pack": "clinic", "board_names": "number"}
+	wantNotice(t, act(t, h, admin.ViewSettings, admin.ActSaveSettings, form), "info", "appointments.admin.saved")
+	if s, _ := repo.Settings(ctx); s.LabelPack != "clinic" || s.BoardNames != "number" {
+		t.Fatalf("%+v", s)
+	}
+	for _, bad := range []map[string]any{{"label_pack": "dentistry"}, {"board_names": "surname"}} {
+		f := map[string]any{}
+		for k, v := range form {
+			f[k] = v
+		}
+		for k, v := range bad {
+			f[k] = v
+		}
+		wantNotice(t, act(t, h, admin.ViewSettings, admin.ActSaveSettings, f), "error", "appointments.admin.error.invalid_input")
+	}
+	delete(form, "label_pack")
+	delete(form, "board_names")
+	wantNotice(t, act(t, h, admin.ViewSettings, admin.ActSaveSettings, form), "info", "appointments.admin.saved")
+	if s, _ := repo.Settings(ctx); s.LabelPack != "clinic" || s.BoardNames != "number" {
+		t.Fatalf("a form without the fields reset them: %+v", s)
 	}
 }
 

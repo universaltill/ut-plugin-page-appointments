@@ -194,6 +194,22 @@ func CheckDocument(d Document) []string {
 					add("%s item %d: bad add_to_basket (sku %q qty %d ref %q)", w, i, sku, qty, ref)
 				}
 			}
+		case "stat_tiles":
+			tiles, _ := c["tiles"].([]Component)
+			if len(tiles) == 0 || len(tiles) > 24 {
+				add("%s: %d tiles", w, len(tiles))
+			}
+			for i, tl := range tiles {
+				checkText(fmt.Sprintf("%s tile %d label", w, i), tl["label"])
+				switch v := tl["value"].(type) {
+				case string, float64, nil:
+				default:
+					add("%s tile %d: value %T", w, i, v)
+				}
+				if len(tl) != 2 {
+					add("%s tile %d: %d fields", w, i, len(tl))
+				}
+			}
 		case "empty_state":
 			checkText(w, c["title"])
 		case "button":
