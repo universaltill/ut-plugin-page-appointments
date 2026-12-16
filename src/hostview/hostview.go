@@ -252,3 +252,19 @@ func ShopCurrency() (string, error) {
 	}
 	return rows[0].Code, nil
 }
+
+// ShopName returns the shop's name (shop.context.v2 store_name; "" when the
+// shop has none). The queue board shows it as its title (ut-docs#8344).
+func ShopName() (string, error) {
+	raw, err := Query("shop.context.v2", nil)
+	if err != nil {
+		return "", fmt.Errorf("hostview: shop.context.v2: %w", err)
+	}
+	var rows []struct {
+		Name string `json:"store_name"`
+	}
+	if err := json.Unmarshal(raw, &rows); err != nil || len(rows) != 1 {
+		return "", fmt.Errorf("hostview: shop.context.v2: unexpected answer %q", raw)
+	}
+	return rows[0].Name, nil
+}

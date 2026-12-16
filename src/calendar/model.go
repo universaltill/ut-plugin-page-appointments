@@ -138,4 +138,7 @@ type Deps struct {
 	// Route is the plugin's own calendar page, the redirect target of the
 	// sell-screen overlay's "Open calendar" button.
 	Route string
+	// ShopName, when set, returns the shop's name for the queue board title
+	// (shop.context.v2 store_name); "" or nil shows the board's own title.
+	ShopName func() string
 }

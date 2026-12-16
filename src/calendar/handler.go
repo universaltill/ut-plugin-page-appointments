@@ -35,6 +35,9 @@ func (e *env) view(a Ask) (*Document, error) {
 	if a.View == ViewToday || a.View == ViewTill {
 		return e.todayDocument()
 	}
+	if a.View == ViewBoard {
+		return e.boardDocument()
+	}
 	d := e.today()
 	if p, ok := parseISODate(a.Params["date"]); ok {
 		d = p
@@ -45,6 +48,12 @@ func (e *env) view(a Ask) (*Document, error) {
 // act dispatches a posted action. A redirect is only ever the plugin's own
 // calendar route.
 func (e *env) act(a Ask) (*Document, string, error) {
+	if a.View == ViewBoard {
+		// The board is read-only: every action (refresh, or anything posted
+		// to it) only redraws it.
+		doc, err := e.boardDocument()
+		return doc, "", err
+	}
 	overlay := a.View == ViewToday || a.View == ViewTill
 	back := func(lead ...Component) (*Document, string, error) {
 		if overlay {
@@ -80,6 +89,9 @@ func (e *env) act(a Ask) (*Document, string, error) {
 		return doc, "", err
 	case strings.HasPrefix(name, "seat_"):
 		doc, err := e.queueSeat(strings.TrimPrefix(name, "seat_"))
+		return doc, "", err
+	case name == "call_next", strings.HasPrefix(name, "call_"), strings.HasPrefix(name, "recall_"), strings.HasPrefix(name, "skip_"):
+		doc, err := e.queueCall(name)
 		return doc, "", err
 	case strings.HasPrefix(name, "drop_"):
 		doc, err := e.queueDrop(strings.TrimPrefix(name, "drop_"))

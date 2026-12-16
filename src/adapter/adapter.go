@@ -230,3 +230,47 @@ func (s *Store) Commit(ch calendar.Change) error {
 	}
 	return nil
 }
+
+var (
+	_ calendar.QueueCaller  = (*Store)(nil)
+	_ calendar.DisplayPrefs = (*Store)(nil)
+)
+
+// Calls returns today's queue calls and skips, newest first (ut-docs#8344).
+func (s *Store) Calls() ([]calendar.Call, error) {
+	day, err := s.Repo.DayStart(s.ctx())
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.Repo.Calls(s.ctx(), day)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]calendar.Call, len(rows))
+	for i, c := range rows {
+		out[i] = calendar.Call{QueueID: c.QueueID, Seq: c.Seq, ResourceID: c.ResourceID, At: c.At, Count: c.Count, Skipped: c.Skipped}
+	}
+	return out, nil
+}
+
+// RecordCall stores a call or a recall.
+func (s *Store) RecordCall(c calendar.Call) error {
+	return s.Repo.CallQueued(s.ctx(), store.CallEntry{QueueID: c.QueueID, Seq: c.Seq, ResourceID: c.ResourceID, At: c.At})
+}
+
+// Skip marks a queue entry as passed over.
+func (s *Store) Skip(queueID string, seq int64, at time.Time) error {
+	return s.Repo.SkipQueued(s.ctx(), queueID, seq, at)
+}
+
+// NextTicket hands out today's next ticket number.
+func (s *Store) NextTicket(floor int64) (int64, error) { return s.Repo.NextTicket(s.ctx(), floor) }
+
+// Display returns the label pack and board name settings.
+func (s *Store) Display() (calendar.Prefs, error) {
+	set, err := s.Repo.Settings(s.ctx())
+	if err != nil {
+		return calendar.Prefs{}, err
+	}
+	return calendar.Prefs{LabelPack: set.LabelPack, BoardNames: set.BoardNames}, nil
+}

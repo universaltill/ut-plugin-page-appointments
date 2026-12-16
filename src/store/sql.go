@@ -73,6 +73,17 @@ const (
 	// no retention beyond the day (N9).
 	SQLPurgeQueue = `DELETE FROM walkin_queue WHERE arrived_utc < ?1 OR id IN (SELECT id FROM appointments)`
 
+	// Queue calls (ut-docs#8344): one row per called or skipped queue entry,
+	// keyed by the queue id (a seated walk-in keeps it). No name column: the
+	// board looks the first name up from the queue or the seated row. A call
+	// counts up, moves at_utc and clears a skip; a skip keeps the count.
+	SQLUpsertCall = `INSERT INTO queue_calls (queue_id, seq, resource_id, at_utc, call_count, skipped) VALUES (?1, ?2, ?3, ?4, 1, 0) ON CONFLICT(queue_id) DO UPDATE SET resource_id = ?3, at_utc = ?4, call_count = call_count + 1, skipped = 0`
+	SQLSkipCall   = `INSERT INTO queue_calls (queue_id, seq, resource_id, at_utc, call_count, skipped) VALUES (?1, ?2, '', ?3, 0, 1) ON CONFLICT(queue_id) DO UPDATE SET at_utc = ?3, skipped = 1`
+	SQLListCalls  = `SELECT queue_id, seq, resource_id, at_utc, call_count, skipped FROM queue_calls WHERE at_utc >= ?1 ORDER BY at_utc DESC, queue_id LIMIT 500`
+	// SQLPurgeCalls removes the calls made before ?1 (the start of the shop's
+	// business day), with the queue they belong to.
+	SQLPurgeCalls = `DELETE FROM queue_calls WHERE at_utc < ?1`
+
 	// The completion outbox: the frozen appointment.completed payload, written
 	// after the state moved to completed (the host has no transaction), and
 	// marked once event_publish accepted it. A completed row without an outbox

@@ -7,7 +7,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/universaltill/ut-plugin-page-appointments/src/board"
 	"github.com/universaltill/ut-plugin-page-appointments/src/engine"
+	"github.com/universaltill/ut-plugin-page-appointments/src/labels"
 )
 
 // env is everything one ask needs, loaded once.
@@ -22,6 +24,9 @@ type env struct {
 	now      time.Time
 	op       *Operator
 	viewName string
+	// pack and mode are the shop's display settings (DisplayPrefs).
+	pack labels.Pack
+	mode board.Mode
 }
 
 func (d Deps) load(a Ask) (*env, error) {
@@ -52,8 +57,15 @@ func (d Deps) load(a Ask) (*env, error) {
 	if i := strings.IndexAny(loc2, "-_"); i > 0 {
 		loc2 = loc2[:i]
 	}
+	prefs := Prefs{}
+	if dp, ok := d.Store.(DisplayPrefs); ok {
+		if prefs, err = dp.Display(); err != nil {
+			return nil, err
+		}
+	}
 	return &env{deps: d, shop: shop, loc: loc, staff: staff, services: svcs, policy: pol,
-		t: tr{locale: loc2}, now: a.Now.UTC(), op: a.Operator, viewName: a.View}, nil
+		t: tr{locale: loc2}, now: a.Now.UTC(), op: a.Operator, viewName: a.View,
+		pack: labels.Get(prefs.LabelPack), mode: board.ParseMode(prefs.BoardNames)}, nil
 }
 
 func (e *env) date(t time.Time) engine.Date {

@@ -399,6 +399,13 @@ func (h *Handler) saveSettings(ctx context.Context, f formValues) error {
 	cur.CheckoutHandoff = f.flag("checkout_handoff")
 	cur.ShopZone = f.str("shop_zone")
 	cur.Currency = strings.ToUpper(f.str("currency"))
+	// an older form without the display fields keeps the stored values
+	if v := f.str("label_pack"); v != "" {
+		cur.LabelPack = v
+	}
+	if v := f.str("board_names"); v != "" {
+		cur.BoardNames = v
+	}
 	return h.Repo.SaveSettings(ctx, cur)
 }
 

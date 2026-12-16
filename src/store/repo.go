@@ -10,7 +10,9 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/universaltill/ut-plugin-page-appointments/src/board"
 	"github.com/universaltill/ut-plugin-page-appointments/src/engine"
+	"github.com/universaltill/ut-plugin-page-appointments/src/labels"
 	"github.com/universaltill/ut-plugin-page-appointments/src/money"
 )
 
@@ -78,12 +80,19 @@ type Settings struct {
 	// checkout_handoff, default off): the sell-screen "Take to till" buttons
 	// and the completion on sale.completed.
 	CheckoutHandoff bool
+	// LabelPack is the wording pack the screens use (ut-docs#8354, setting
+	// label_pack, default generic): words only, never data.
+	LabelPack string
+	// BoardNames is how the queue board names a person (ut-docs#8344,
+	// setting board_names): number, initial (default) or first.
+	BoardNames string
 }
 
 // DefaultSettings are the documented defaults (UK shop).
 func DefaultSettings() Settings {
 	return Settings{Policy: engine.DefaultPolicy(), ShopZone: "Europe/London",
-		RetentionDays: DefaultRetentionDays, Currency: "GBP"}
+		RetentionDays: DefaultRetentionDays, Currency: "GBP",
+		LabelPack: labels.Default, BoardNames: string(board.Initial)}
 }
 
 // Location loads the shop zone.
@@ -333,6 +342,10 @@ func (r *Repository) Settings(ctx context.Context) (Settings, error) {
 			s.AllowDoubleBooking = v == "1"
 		case "checkout_handoff":
 			s.CheckoutHandoff = v == "1"
+		case "label_pack":
+			s.LabelPack = v
+		case "board_names":
+			s.BoardNames = v
 		}
 	}
 	return s, nil
@@ -379,12 +392,16 @@ func (r *Repository) SaveSettings(ctx context.Context, s Settings) error {
 	if _, err := s.Location(); err != nil || s.ShopZone == "" || len(s.Currency) != 3 {
 		return ErrInvalidInput
 	}
+	if !labels.Valid(s.LabelPack) || !board.ValidMode(s.BoardNames) {
+		return ErrInvalidInput
+	}
 	kv := [][2]string{
 		{"shop_zone", s.ShopZone}, {"currency", s.Currency},
 		{"retention_days", strconv.Itoa(s.RetentionDays)}, {"slot_step_min", strconv.Itoa(s.SlotStepMin)},
 		{"no_show_grace_min", strconv.Itoa(s.NoShowGraceMin)}, {"late_cancel_hours", strconv.Itoa(s.LateCancelHours)},
 		{"overrun_min", strconv.Itoa(s.OverrunMin)}, {"allow_double_booking", strconv.Itoa(b2i(s.AllowDoubleBooking))},
 		{"checkout_handoff", strconv.Itoa(b2i(s.CheckoutHandoff))},
+		{"label_pack", s.LabelPack}, {"board_names", s.BoardNames},
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()

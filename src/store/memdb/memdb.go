@@ -181,6 +181,23 @@ func (d *DB) Exec(_ context.Context, q string, a ...any) (int64, error) {
 		return d.del("walkin_queue", func(o rec) bool {
 			return o["arrived_utc"].(int64) < asInt(a[0]) || d.find("appointments", func(x rec) bool { return x["id"] == o["id"] }) >= 0
 		}), nil
+	case store.SQLUpsertCall, store.SQLSkipCall:
+		call := q == store.SQLUpsertCall
+		if i := d.find("queue_calls", func(o rec) bool { return o["queue_id"] == a[0] }); i >= 0 {
+			o := d.tables["queue_calls"][i]
+			if call {
+				o["resource_id"], o["at_utc"], o["call_count"], o["skipped"] = a[2], asInt(a[3]), o["call_count"].(int64)+1, int64(0)
+			} else {
+				o["at_utc"], o["skipped"] = asInt(a[2]), int64(1)
+			}
+			return 1, nil
+		}
+		if call {
+			return 1, d.insert("queue_calls", rec{"queue_id": a[0], "seq": asInt(a[1]), "resource_id": a[2], "at_utc": asInt(a[3]), "call_count": int64(1), "skipped": int64(0)}, "queue_id")
+		}
+		return 1, d.insert("queue_calls", rec{"queue_id": a[0], "seq": asInt(a[1]), "resource_id": "", "at_utc": asInt(a[2]), "call_count": int64(0), "skipped": int64(1)}, "queue_id")
+	case store.SQLPurgeCalls:
+		return d.del("queue_calls", func(o rec) bool { return o["at_utc"].(int64) < asInt(a[0]) }), nil
 	case store.SQLInsertOutbox:
 		if d.find("completion_outbox", func(o rec) bool { return o["appointment_id"] == a[0] }) >= 0 {
 			return 0, nil
@@ -324,6 +341,20 @@ func (d *DB) Query(_ context.Context, q string, a ...any) ([]byte, error) {
 			}
 		}
 		rows = project(sorted(m, sortKeys("seq", "id")), "id", "seq", "arrived_utc", "first_name", "service_sku", "duration_min", "buffer_min", "resource_ids")
+	case store.SQLListCalls:
+		since := asInt(a[0])
+		var m []rec
+		for _, r := range d.tables["queue_calls"] {
+			if r["at_utc"].(int64) >= since {
+				m = append(m, r)
+			}
+		}
+		rows = project(sorted(m, func(x, y rec) bool {
+			if x["at_utc"].(int64) != y["at_utc"].(int64) {
+				return x["at_utc"].(int64) > y["at_utc"].(int64)
+			}
+			return x["queue_id"].(string) < y["queue_id"].(string)
+		}), "queue_id", "seq", "resource_id", "at_utc", "call_count", "skipped")
 	case store.SQLListEvents:
 		var m []rec
 		for _, r := range d.tables["appointment_events"] {
