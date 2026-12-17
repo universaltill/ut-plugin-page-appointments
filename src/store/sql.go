@@ -124,6 +124,23 @@ const (
 	SQLMarkPublished = `UPDATE completion_outbox SET published = 1 WHERE appointment_id = ?1`
 	SQLUnoutboxed    = `SELECT a.id AS id FROM appointments a WHERE a.state = 'completed' AND a.sale_ref <> '' AND NOT EXISTS (SELECT 1 FROM completion_outbox o WHERE o.appointment_id = a.id) AND NOT EXISTS (SELECT 1 FROM appointments s WHERE s.supersedes_id = a.id) ORDER BY a.id LIMIT 20`
 
+	// ---- staff links (migration 0007, booking calendar 2026-12-17) --------
+	// A till sign-in (the host's opaque user id) linked to one bookable
+	// person, by a manager. Both sides are unique; an unlink deletes the row
+	// only (the till user is never touched).
+	SQLInsertStaffLink = `INSERT INTO staff_links (resource_id, user_id, linked_by, linked_at) VALUES (?1, ?2, ?3, ?4)`
+	SQLDeleteStaffLink = `DELETE FROM staff_links WHERE resource_id = ?1`
+	SQLListStaffLinks  = `SELECT resource_id, user_id, linked_by, linked_at FROM staff_links ORDER BY resource_id LIMIT 500`
+
+	// ---- customer links (migration 0008, owner 2026-12-16) ---------------
+	// A booking row linked to a core customer id (never a name or contact).
+	// A move copies the link to the new row; erasure and retention delete it.
+	SQLUpsertCustomerLink    = `INSERT INTO appointment_customer (appointment_id, customer_ref, source, linked_by, linked_at, until_utc) VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT (appointment_id) DO UPDATE SET customer_ref = excluded.customer_ref, source = excluded.source, linked_by = excluded.linked_by, linked_at = excluded.linked_at, until_utc = excluded.until_utc`
+	SQLCustomerLinksFor      = `SELECT appointment_id, customer_ref, source FROM appointment_customer WHERE appointment_id IN (SELECT value FROM json_each(?1)) ORDER BY appointment_id`
+	SQLDeleteCustomerLink    = `DELETE FROM appointment_customer WHERE appointment_id = ?1`
+	SQLDeleteCustomerLinksOf = `DELETE FROM appointment_customer WHERE customer_ref = ?1`
+	SQLPurgeCustomerLinks    = `DELETE FROM appointment_customer WHERE until_utc < ?1`
+
 	// ---- engine v2 slot rules and waitlist (migration 0005) --------------
 
 	SQLUpsertType = `INSERT INTO appointment_types (code, name, duration_min, online, active) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT(code) DO UPDATE SET name = ?2, duration_min = ?3, online = ?4, active = ?5`

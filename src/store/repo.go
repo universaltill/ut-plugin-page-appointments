@@ -80,7 +80,7 @@ type Settings struct {
 	RetentionDays int
 	Currency      string
 	// CheckoutHandoff is the dark switch of ut-docs#7115 (setting
-	// checkout_handoff, default off): the sell-screen "Take to till" buttons
+	// checkout_handoff, default on since 2026-12-16): the sell-screen buttons
 	// and the completion on sale.completed.
 	CheckoutHandoff bool
 	// LabelPack is the wording pack the screens use (ut-docs#8354, setting
@@ -111,7 +111,10 @@ func DefaultSettings() Settings {
 		RetentionDays: DefaultRetentionDays, Currency: "GBP",
 		LabelPack: labels.Default, BoardNames: string(board.Initial),
 		Online:      engine.OnlineRules{LeadMin: 60, HorizonDays: 60, NewPersonsOnline: true},
-		OfferTTLMin: DefaultOfferTTLMin}
+		OfferTTLMin: DefaultOfferTTLMin,
+		// On since core's overlay-only page (ut-docs#7487) and one line per
+		// basket ref: the reasons it was dark are gone (owner 2026-12-16).
+		CheckoutHandoff: true}
 }
 
 // Location loads the shop zone.
@@ -414,6 +417,35 @@ func (r *Repository) SettingStored(ctx context.Context, key string) (bool, error
 		}
 	}
 	return false, nil
+}
+
+// calPrefPrefix keys a sign-in's last calendar choice ("<view>|<person>").
+const calPrefPrefix = "calpref:"
+
+// CalPref is a sign-in's last calendar choice ("" none).
+func (r *Repository) CalPref(ctx context.Context, userID string) (string, error) {
+	rows, err := query(ctx, r.db, SQLListSettings)
+	if err != nil {
+		return "", err
+	}
+	for _, w := range rows {
+		if w.str("key") == calPrefPrefix+userID {
+			return w.str("value"), nil
+		}
+	}
+	return "", nil
+}
+
+// SaveCalPref stores a sign-in's calendar choice (at most 128 bytes; a user
+// id of at most 64).
+func (r *Repository) SaveCalPref(ctx context.Context, userID, value string) error {
+	if userID == "" || len(userID) > 64 || len(value) > 128 {
+		return ErrInvalidInput
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	_, err := r.db.Exec(ctx, SQLUpsertSetting, calPrefPrefix+userID, value)
+	return err
 }
 
 // SeedCurrency stores the currency only when none was saved: the till's

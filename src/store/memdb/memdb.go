@@ -297,6 +297,23 @@ func (d *DB) Exec(_ context.Context, q string, a ...any) (int64, error) {
 			return 1, d.insert("queue_calls", rec{"queue_id": a[0], "seq": asInt(a[1]), "resource_id": a[2], "at_utc": asInt(a[3]), "call_count": int64(1), "skipped": int64(0)}, "queue_id")
 		}
 		return 1, d.insert("queue_calls", rec{"queue_id": a[0], "seq": asInt(a[1]), "resource_id": "", "at_utc": asInt(a[2]), "call_count": int64(0), "skipped": int64(1)}, "queue_id")
+	case store.SQLInsertStaffLink:
+		if d.find("staff_links", func(o rec) bool { return o["user_id"] == a[1] }) >= 0 {
+			return 0, fmt.Errorf("memdb: UNIQUE constraint failed: staff_links.user_id")
+		}
+		return 1, d.insert("staff_links", rec{"resource_id": asStr(a[0]), "user_id": asStr(a[1]), "linked_by": asStr(a[2]), "linked_at": asInt(a[3])}, "resource_id")
+	case store.SQLUpsertCustomerLink:
+		d.del("appointment_customer", func(o rec) bool { return o["appointment_id"] == a[0] })
+		return 1, d.insert("appointment_customer", rec{"appointment_id": asStr(a[0]), "customer_ref": asStr(a[1]), "source": asStr(a[2]),
+			"linked_by": asStr(a[3]), "linked_at": asInt(a[4]), "until_utc": asInt(a[5])}, "appointment_id")
+	case store.SQLDeleteCustomerLink:
+		return d.del("appointment_customer", func(o rec) bool { return o["appointment_id"] == a[0] }), nil
+	case store.SQLDeleteCustomerLinksOf:
+		return d.del("appointment_customer", func(o rec) bool { return o["customer_ref"] == a[0] }), nil
+	case store.SQLPurgeCustomerLinks:
+		return d.del("appointment_customer", func(o rec) bool { return o["until_utc"].(int64) < asInt(a[0]) }), nil
+	case store.SQLDeleteStaffLink:
+		return d.del("staff_links", func(o rec) bool { return o["resource_id"] == a[0] }), nil
 	case store.SQLPurgeCalls:
 		return d.del("queue_calls", func(o rec) bool { return o["at_utc"].(int64) < asInt(a[0]) }), nil
 	case store.SQLInsertOutbox:
@@ -533,6 +550,24 @@ func (d *DB) Query(_ context.Context, q string, a ...any) ([]byte, error) {
 			}
 		}
 		rows = project(sorted(m, sortKeys("seq", "id")), "id", "seq", "arrived_utc", "first_name", "service_sku", "duration_min", "buffer_min", "resource_ids")
+	case store.SQLCustomerLinksFor:
+		var ids []string
+		if err := json.Unmarshal([]byte(asStr(a[0])), &ids); err != nil {
+			return nil, err
+		}
+		want := map[string]bool{}
+		for _, id := range ids {
+			want[id] = true
+		}
+		var m []rec
+		for _, r := range d.tables["appointment_customer"] {
+			if want[r["appointment_id"].(string)] {
+				m = append(m, r)
+			}
+		}
+		rows = project(sorted(m, sortKeys("appointment_id")), "appointment_id", "customer_ref", "source")
+	case store.SQLListStaffLinks:
+		rows = project(sorted(d.tables["staff_links"], sortKeys("resource_id")), "resource_id", "user_id", "linked_by", "linked_at")
 	case store.SQLListCalls:
 		since := asInt(a[0])
 		var m []rec

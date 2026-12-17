@@ -18,7 +18,7 @@ var ctx = context.Background()
 
 func TestMigrations_LoadAndShape(t *testing.T) {
 	ms, err := store.Migrations()
-	if err != nil || len(ms) != 6 || ms[0].Name != "schema" || ms[1].Name != "appointments" || ms[2].Name != "queue_chain" || ms[3].Name != "queue_calls" || ms[4].Name != "engine_v2" || ms[5].Name != "service_needs_person" {
+	if err != nil || len(ms) != 8 || ms[0].Name != "schema" || ms[1].Name != "appointments" || ms[2].Name != "queue_chain" || ms[3].Name != "queue_calls" || ms[4].Name != "engine_v2" || ms[5].Name != "service_needs_person" || ms[6].Name != "staff_links" || ms[7].Name != "customer_links" {
 		t.Fatalf("%v %+v", err, ms)
 	}
 	if len(ms[0].Checksum()) != 64 || ms[0].Checksum() == ms[1].Checksum() {
@@ -609,11 +609,12 @@ func newMem() *memdb.DB { return memdb.New() }
 
 // ut-docs#7115: the checkout handoff switch is stored like the other
 // settings, defaults to off, and a stored "0" is off too.
-func TestSettings_CheckoutHandoffDefaultsOffAndRoundTrips(t *testing.T) {
+// On by default since 2026-12-16 (core's overlay-only page, ut-docs#7487).
+func TestSettings_CheckoutHandoffDefaultsOnAndRoundTrips(t *testing.T) {
 	forEachBackend(t, func(t *testing.T, e *env) {
 		s, err := e.repo.Settings(ctx)
-		if err != nil || s.CheckoutHandoff || store.DefaultSettings().CheckoutHandoff {
-			t.Fatalf("default must be off: %v %+v", err, s)
+		if err != nil || !s.CheckoutHandoff || !store.DefaultSettings().CheckoutHandoff {
+			t.Fatalf("default must be on: %v %+v", err, s)
 		}
 		s.CheckoutHandoff = true
 		if err := e.repo.SaveSettings(ctx, s); err != nil {
@@ -628,6 +629,30 @@ func TestSettings_CheckoutHandoffDefaultsOffAndRoundTrips(t *testing.T) {
 		}
 		if got, _ := e.repo.Settings(ctx); got.CheckoutHandoff {
 			t.Fatal("off did not round trip")
+		}
+	})
+}
+
+// A sign-in's last calendar choice (0.8.0) is kept per sign-in.
+func TestCalPref_PerSignInRoundTrip(t *testing.T) {
+	forEachBackend(t, func(t *testing.T, e *env) {
+		if v, err := e.repo.CalPref(ctx, "u1"); err != nil || v != "" {
+			t.Fatalf("empty: %q %v", v, err)
+		}
+		if err := e.repo.SaveCalPref(ctx, "u1", "w|st1"); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.repo.SaveCalPref(ctx, "u1", "d|all"); err != nil {
+			t.Fatal(err)
+		}
+		if v, _ := e.repo.CalPref(ctx, "u1"); v != "d|all" {
+			t.Fatalf("u1 %q", v)
+		}
+		if v, _ := e.repo.CalPref(ctx, "u2"); v != "" {
+			t.Fatalf("u2 %q", v)
+		}
+		if err := e.repo.SaveCalPref(ctx, "", "d|all"); err == nil {
+			t.Fatal("no user id accepted")
 		}
 	})
 }

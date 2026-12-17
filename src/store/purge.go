@@ -148,6 +148,11 @@ func (r *Repository) purgeAppointments(ctx context.Context) (PurgeResult, error)
 	}
 	cutoff := r.clock.Now().Add(-time.Duration(set.RetentionDays) * 24 * time.Hour)
 	var res PurgeResult
+	// Customer links follow the names (owner 2026-12-16): a visit past
+	// retention keeps no customer.
+	if _, err := r.db.Exec(ctx, SQLPurgeCustomerLinks, cutoff.Unix()); err != nil {
+		return res, err
+	}
 	seen := map[string]bool{} // rows of chains already looked at in this run
 	after := ""
 	for {
@@ -209,7 +214,18 @@ func (r *Repository) Erase(ctx context.Context, appointmentID, actorUserID strin
 	if err != nil {
 		return 0, err
 	}
-	return r.blank(ctx, head.id, namedIDs(all), head.state, actorUserID, ReasonErasure)
+	// The customer link goes too (owner 2026-12-16): the booking stays,
+	// anonymous; the customer stays in core's list.
+	unlinked := 0
+	for _, c := range all {
+		n, err := r.db.Exec(ctx, SQLDeleteCustomerLink, c.id)
+		if err != nil {
+			return 0, err
+		}
+		unlinked += int(n)
+	}
+	n, err := r.blank(ctx, head.id, namedIDs(all), head.state, actorUserID, ReasonErasure)
+	return n + unlinked, err
 }
 
 // blank writes the purge event first (it holds no name), then blanks the
