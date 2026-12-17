@@ -4,7 +4,12 @@ A `page`-type plugin (ADR-0009 naming: `ut-plugin-{type}-{name}`) for Universal 
 an own appointment calendar for service shops (ADR-0221).
 
 Status: wired to the till's plugin-owned database (ABI 2, `db:own`; ut-docs#7208).
-Day calendar, walk-in queue, check-in, completion with a paid receipt, name
+A Day / Week / Month calendar drawn by the till's own calendar components
+(0.8.0, needs a till with `toolbar` / `time_grid` / `month_grid`: tap a free
+time to book it, tap a booking to open it beside the grid; drag its bottom edge or use the
+Length stepper to change one booking's length), the walk-ins and waiting list page,
+each person's own calendar for their linked till sign-in (manager links it; needs `view:users`),
+walk-in queue, check-in, start service and take to the sale (completed by the paid sale), name
 erasure and the staff, services, hours and settings pages run inside the
 till. Bookings live in `plugin-data/<id>/plugin.db`; migrations ship in the
 artifact (`db/migrations`) and the till applies them at install. Nothing is
@@ -20,26 +25,24 @@ published until ADR-0221 is accepted and the owner enables publishing.
   manifest declares `records:sync` and `records_forward.snapshots`.
 - Retention purge: the schedule tick blanks expired names; opening the
   calendar only clears yesterday's walk-in queue (#7268).
-- Checkout handoff (ut-docs#7115, dark: setting `checkout_handoff`, default
-  off, manager toggle on the Settings page). When on, the sell-screen
-  Appointments button opens the overlay view `appointments.till`, which lists
-  a "Take to till" button per service of each checked-in visit (core
+- Take to the sale (ut-docs#7115, setting `checkout_handoff`, on by default
+  since 2026-12-16, manager toggle on the Settings page). The sell-screen
+  Appointments button opens the overlay-only page `appointments.till`
+  (`config.overlay_only`, ut-docs#7487: no menu tile): one row per visit with
+  what it is booked for (services, length, price, who, state). A tap opens the
+  visit: Start service (booked -> checked in -> in service, who and when on
+  the events), then Add to basket, one button per service (core
   `suggestions`, `add_to_basket` with ref `appt:<id>:<i>`, priced from the
-  catalogue by the till). The plugin hook `sale.completed` completes the visit
-  once every service line (matched by `ref` and `ref_plugin` = this plugin) is
-  in a paid sale; redelivery changes nothing. Main till only: on a replica,
-  and whenever the event is lost, complete a visit by choosing its receipt.
-  `appointments.today` (the nav page) never offers the buttons, because core
-  refuses suggestions outside the overlay. Only a sale of type `sale` counts:
-  a return, or a type this plugin does not know, completes nothing.
-- NOT dark, whatever the switch says: the manifest page entry `till` (needed
-  so the button can open the view) is also a menu tile, "Appointments at the
-  till". With the switch off it shows the same content as "Appointments
-  today". With the switch on, core refuses that page whenever it holds a
-  "Take to till" button. So: do not turn `checkout_handoff` on for any shop
-  and do not publish this version until core has an overlay-only page entry
-  (ut-docs#7487). The hook also means the till starts this plugin on every
-  completed sale, switch on or off (it returns at once when off).
+  catalogue by the till; core never adds the same ref twice while it is in
+  the basket and draws it as "In basket"). A booked price that differs from
+  today's catalogue price is said before paying. Go to sale on the calendar
+  (action `paygo_<token>`) does the same from a booking and lands on the sell
+  screen with the popup open on that visit. The plugin hook `sale.completed`
+  completes the visit once every service line (matched by `ref` and
+  `ref_plugin` = this plugin) is in a paid sale; redelivery changes nothing; a
+  voided sale is never sent and a return completes nothing. Main till only.
+  The old "pick the receipt" page is gone (owner 2026-12-16); there is no
+  manual completion screen any more (see the open card in the notes).
 - Queue board (ut-docs#8344, route A): staff call walk-ins from the queue
   panel ("Call next", "Call N", "Call N again", "Skip N"); ticket numbers come
   from a daily counter and never repeat within a business day. The read-only
