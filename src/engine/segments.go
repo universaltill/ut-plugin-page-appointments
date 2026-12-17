@@ -270,3 +270,36 @@ func ProcessingSpans(a Appointment) [][2]time.Time {
 	sort.Slice(out, func(i, j int) bool { return out[i][0].Before(out[j][0]) })
 	return out
 }
+
+// DoneBy reports whether the person id does the service (who does what,
+// owner 2026-12-16): a 0.4 service by All or its ResourceIDs; an engine-v2
+// service by its person requirement's ids (none listed: every person). A
+// service that needs no person is done by no one.
+func DoneBy(s Service, id string) bool {
+	if len(s.Requires) == 0 {
+		if s.All {
+			return true
+		}
+		for _, r := range s.ResourceIDs {
+			if r == id {
+				return true
+			}
+		}
+		return false
+	}
+	for _, q := range s.Requires {
+		if !isPerson(q.Kind) {
+			continue
+		}
+		if len(q.ResourceIDs) == 0 {
+			return true
+		}
+		for _, r := range q.ResourceIDs {
+			if r == id {
+				return true
+			}
+		}
+		return false
+	}
+	return false
+}
