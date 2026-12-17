@@ -156,32 +156,31 @@ func TestSaleCompleted_ReplicaIgnores(t *testing.T) {
 	}
 }
 
-// A lost sale.completed (or the flag off at payment time) is recovered by the
-// calendar's existing "complete with a receipt" path (AC6).
-func TestSaleCompleted_ReceiptPickStillCompletes(t *testing.T) {
-	h := handoffRig(t, false, false)
-	h.send(t, "sale.completed", saleEvent("sale-9", "sale", app.PluginID, "appt:a1:0", "appt:a1:1")) // ignored, flag off
-	// the calendar action needs a paid receipt: use a Receipts that knows sale-9
-	h2 := handoffRigWithReceipts(t)
-	h2.send(t, "ui.action.ask", map[string]any{"view": "appointments.day", "action": "finish_a1", "locale": "en",
-		"form": map[string]any{"receipt": "sale-9"}})
-	if h2.state(t) != engine.Completed {
-		t.Fatalf("receipt pick did not complete: %s", h2.state(t))
+// Owner 2026-12-16: Complete on the calendar goes to the sale. Through the
+// router: Go to sale puts the visit in the chair and redirects to the till
+// page; the till popup opens on it with one basket line per service; the
+// paid sale with those refs completes it; a voided sale (never sent) or a
+// return does not.
+func TestGoToSale_ThroughTheRouterThenTheSaleCompletes(t *testing.T) {
+	h := handoffRig(t, true, false)
+	out := h.send(t, "ui.action.ask", map[string]any{"view": "appointments.day", "action": "paygo_a1", "locale": "en",
+		"operator": map[string]any{"user_id": "u-cash", "role": "cashier"}})
+	if !strings.Contains(out, `"redirect":"/plugin/appointments/till"`) || h.state(t) != engine.InService {
+		t.Fatalf("go to sale: %s state %s", out, h.state(t))
 	}
-}
-
-type paidRec struct{ rec }
-
-func (paidRec) Paid(id string) (bool, error) { return id == "sale-9", nil }
-
-func handoffRigWithReceipts(t *testing.T) *hrig {
-	t.Helper()
-	h := handoffRig(t, false, false)
-	hp := &namedPub{}
-	h.rig.h = app.Handlers(app.Deps{DB: h.db, Catalogue: cat{}, Receipts: paidRec{}, Pub: hp,
-		IDs: func() string { h.n++; return fmt.Sprintf("id2-%d", h.n) }})
-	h.pub = hp
-	return h
+	pop := h.send(t, "ui.view.ask", map[string]any{"view": "appointments.till", "locale": "en",
+		"operator": map[string]any{"user_id": "u-cash", "role": "cashier"}})
+	if !strings.Contains(pop, `"ref":"appt:a1:0"`) || !strings.Contains(pop, `"ref":"appt:a1:1"`) || !strings.Contains(pop, "Add to basket · 30 min") {
+		t.Fatalf("popup: %s", pop)
+	}
+	h.send(t, "sale.completed", saleEvent("ret-1", "return", app.PluginID, "appt:a1:0", "appt:a1:1"))
+	if h.state(t) != engine.InService {
+		t.Fatal("a return completed the visit")
+	}
+	h.send(t, "sale.completed", saleEvent("sale-9", "sale", app.PluginID, "appt:a1:0", "appt:a1:1"))
+	if h.state(t) != engine.Completed {
+		t.Fatalf("paid sale did not complete: %s", h.state(t))
+	}
 }
 
 // The till view: suggestions only while the switch is on, never on the nav page.
@@ -233,10 +232,10 @@ func TestManifestCarriesTheHandoffSeam(t *testing.T) {
 	if err := json.Unmarshal(b, &m); err != nil {
 		t.Fatal(err)
 	}
-	if m.Version != "0.6.1" { // 0.6.1: migration 0006 service needs a person (hand test round 3)
+	if m.Version != "0.9.0" { // 0.9.0: booking customers (customers:pick, customer.erased)
 		t.Errorf("version %s", m.Version)
 	}
-	want := map[string]string{"ui.view.ask": "view", "ui.action.ask": "view", "sale.completed": "sale.completed"}
+	want := map[string]string{"ui.view.ask": "view", "ui.action.ask": "view", "sale.completed": "sale.completed", "customer.erased": "customer.erased"}
 	if len(m.Hooks) != len(want) {
 		t.Errorf("hooks %+v", m.Hooks)
 	}
@@ -245,7 +244,7 @@ func TestManifestCarriesTheHandoffSeam(t *testing.T) {
 			t.Errorf("hook %+v", h)
 		}
 	}
-	if len(m.Permissions) != 8 {
+	if len(m.Permissions) != 10 { // 10: customers:pick for booking customers (0.9.0)
 		t.Errorf("permissions changed: %v", m.Permissions)
 	}
 	pageViews := map[string]bool{}

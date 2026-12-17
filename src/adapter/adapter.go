@@ -49,6 +49,12 @@ type Store struct {
 	Repo       *store.Repository
 	Catalogue  Catalogue
 	OriginTill string
+	// Customers reads core's first names of customer ids (customers_names,
+	// customers:pick; owner 2026-12-16). Called with nil it only asks
+	// whether the grant is there. nil: no customer links are shown or made.
+	Customers func(ids []string) (map[string]string, error)
+
+	custOn *bool
 }
 
 var _ calendar.Store = (*Store)(nil)
@@ -152,7 +158,7 @@ func (s *Store) Bookings(from, to time.Time) ([]calendar.Booking, error) {
 	for i, b := range rows {
 		out[i] = toCalendar(b)
 	}
-	return out, nil
+	return out, s.withCustomers(out)
 }
 
 // Booking returns one current row. A superseded row is "not found" (N13): a
@@ -169,7 +175,11 @@ func (s *Store) Booking(id string) (calendar.Booking, bool, error) {
 	if err != nil || !cur {
 		return calendar.Booking{}, false, err
 	}
-	return toCalendar(b), true, nil
+	one := []calendar.Booking{toCalendar(b)}
+	if err := s.withCustomers(one); err != nil {
+		return calendar.Booking{}, false, err
+	}
+	return one[0], true, nil
 }
 
 // Queue returns today's waiting walk-ins in arrival order.
@@ -209,6 +219,9 @@ func (s *Store) Commit(ch calendar.Change) error {
 		}
 		if err := s.Repo.Insert(ctx, b, ch.Events); err != nil {
 			return gone(err)
+		}
+		if err := s.linkInserted(ch); err != nil {
+			return err
 		}
 		if ch.Dequeue != "" {
 			return s.Repo.Dequeue(ctx, ch.Dequeue)

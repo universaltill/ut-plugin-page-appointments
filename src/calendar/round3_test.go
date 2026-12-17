@@ -21,7 +21,7 @@ func TestQueue_SeatIntoKeptTimeNeedsAReason(t *testing.T) {
 	d := v2Deps(r)
 	now := jan14(t, 10, 10)
 	run(t, d, ask("queue_add", now, cashier, map[string]any{"first_name": "Sam", "service": "cut", "staff": "st1"}))
-	seat := actionWithPrefix(t, run(t, d, ask("", now, cashier, nil)).Document, "seat_")
+	seat := actionWithPrefix(t, run(t, d, walkins(now, cashier)).Document, "seat_")
 	tk := strings.TrimPrefix(seat, "seat_")
 
 	ans := run(t, d, ask(seat, now, cashier, nil)).Document
@@ -64,7 +64,7 @@ func TestQueue_SeatOutsideKeptTimeNeedsNoReason(t *testing.T) {
 	d := v2Deps(r)
 	now := jan14(t, 10, 10) // the block opened at 09:30
 	run(t, d, ask("queue_add", now, cashier, map[string]any{"first_name": "Sam", "service": "cut", "staff": "st1"}))
-	seat := actionWithPrefix(t, run(t, d, ask("", now, cashier, nil)).Document, "seat_")
+	seat := actionWithPrefix(t, run(t, d, walkins(now, cashier)).Document, "seat_")
 	has(t, run(t, d, ask(seat, now, cashier, nil)).Document, "Sam is seated with Ana.")
 }
 
@@ -121,7 +121,7 @@ func TestEstimate_OtherDayShowsTheDay(t *testing.T) {
 	now := jan14(t, 18, 0)
 	doc := run(t, callDeps(c), Ask{View: ViewBoard, Locale: "en", Operator: cashier, Now: now}).Document
 	has(t, doc, "from Thu 09:00")
-	day := run(t, callDeps(c), Ask{View: ViewDay, Locale: "en", Operator: cashier, Now: now, Params: map[string]string{"date": "2026-01-14"}}).Document
+	day := run(t, callDeps(c), walkins(now, cashier)).Document
 	if got := queueEstimates(day); len(got) != 1 || got[0] != "Thu 09:00 Ana" {
 		t.Fatalf("estimates %v", got)
 	}
@@ -156,7 +156,7 @@ func TestQueue_SeatUsesTheEstimatedRoom(t *testing.T) {
 		t.Fatal("no Seat Jo button")
 	}
 	has(t, run(t, d, ask(seatJo, now.Add(time.Minute), cashier, nil)).Document, "Jo is seated with Bo · Room 2.")
-	ans = run(t, d, ask("", now.Add(time.Minute), cashier, nil))
+	ans = run(t, d, walkins(now.Add(time.Minute), cashier))
 	if got := queueEstimates(ans.Document); len(got) != 1 || got[0] != "10:01 Ana · Room 1" {
 		t.Fatalf("Sam's estimate after Jo was seated: %v", got)
 	}

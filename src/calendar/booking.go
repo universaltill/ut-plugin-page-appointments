@@ -47,6 +47,13 @@ type bookingForm struct {
 	// is no longer "who" (a 0.4 chair in a shop that has since added a
 	// person), so its bookings still move (review M1).
 	moveLead string
+	// at is the time picked on the calendar grid (zero: none). It is only
+	// a preference: the time select offers what a fresh search finds.
+	at time.Time
+	// length is the booking's own length in minutes (0: the service's).
+	length int
+	// customer is the core customer id chosen in the customer field ("").
+	customer string
 }
 
 func (e *env) bookableStaff() []Staff {
@@ -185,6 +192,9 @@ func (e *env) form(f bookingForm) []Component {
 	staffOpts := make([]Component, 0, len(e.staff))
 	listed := false
 	for _, s := range e.leadStaff() {
+		if e.mineOnly && s.ID != e.me.ID {
+			continue // a scoped sign-in books with its own person only
+		}
 		staffOpts = append(staffOpts, option(s.ID, Lit(s.Name)))
 		listed = listed || s.ID == f.moveLead
 	}
@@ -193,15 +203,40 @@ func (e *env) form(f bookingForm) []Component {
 			staffOpts = append(staffOpts, option(s.ID, Lit(s.Name)))
 		}
 	}
+	if sv, ok := e.serviceBySKU(f.sku); ok && f.moveID == "" {
+		// who does what: only the people who do the chosen service
+		var keep []Component
+		for _, o := range staffOpts {
+			if engine.DoneBy(sv.Service, fmt.Sprint(o["value"])) {
+				keep = append(keep, o)
+			}
+		}
+		if len(keep) > 0 {
+			staffOpts = keep
+		}
+	}
 	var fields []Component
 	fields = append(fields, field("staff", e.word(labels.Practitioner), "select", true, nonEmpty(f.staffID, staffOpts), staffOpts))
 	if f.moveID == "" {
 		svcOpts := e.activeServiceOptions()
+		if f.staffID != "" {
+			svcOpts = e.servicesOf(f.staffID, svcOpts)
+		}
 		fields = append(fields, field("service", e.word(labels.Service), "select", true, nonEmpty(f.sku, svcOpts), svcOpts))
+		// part C: the length follows the service; changing it here is for
+		// this booking only (empty: the service's own length)
+		n := f.length
+		if sv, ok := e.serviceBySKU(f.sku); ok && n == 0 {
+			n = e.serviceMinutes(sv)
+		}
+		fields = append(fields, lengthField(n, false))
 	}
 	fields = append(fields, field("date", Key("appt.cal.date"), "select", true, isoDate(f.date), e.dateOptions(f.date)))
-	if f.moveID == "" {
+	custOn := e.customersOn()
+	if f.moveID == "" && !custOn {
 		fields = append(fields, field("first_name", Key("appt.cal.first_name_only"), "text", true, f.name, nil))
+	}
+	if f.moveID == "" {
 		if opts := e.typeOptions(); len(opts) > 0 {
 			fields = append(fields, field("type", Key("appt.cal.type"), "select", false, nonEmpty(f.typ, opts), opts))
 		}
@@ -210,7 +245,22 @@ func (e *env) form(f bookingForm) []Component {
 	if f.two {
 		opts, cut := e.slotOptions(f.slots)
 		if len(opts) > 0 {
-			fields = append(fields, field("time", Key("appt.cal.time"), "select", !f.override, nil, opts))
+			var pre any
+			if !f.at.IsZero() {
+				for _, s := range f.slots {
+					if s.Start.Equal(f.at) {
+						pre = slotValue(s)
+						break
+					}
+				}
+			}
+			if pre == nil && !f.at.IsZero() {
+				// tester (a) 2026-12-17: the chosen time is gone; never let
+				// the browser preselect another one silently
+				opts = append([]Component{option("", Key("appt.cal.grid.pick_time"))}, opts...)
+				pre = ""
+			}
+			fields = append(fields, field("time", Key("appt.cal.time"), "select", !f.override, pre, opts))
 		}
 		if cut {
 			out = append(out, notice("info", e.t.lit("appt.cal.times_cut", maxOptions)))
@@ -232,9 +282,25 @@ func (e *env) form(f bookingForm) []Component {
 		if f.moveID != "" {
 			submit = Key("appt.cal.move_here")
 		}
+		if f.moveID == "" && custOn {
+			// owner 2026-12-16: the person who books is a customer from the
+			// moment the booking is saved; core matches (same phone or
+			// email) or adds them on Book. Only a walk-in with no contact
+			// details is booked by first name alone.
+			fields = append(fields,
+				customerField("customer", Key("appt.cal.cust.label"), f.customer, ""),
+				field("first_name", Key("appt.cal.cust.walkin_name"), "text", false, f.name, nil))
+		}
+	}
+	if !f.at.IsZero() && !f.two {
+		out = append(out, para(e.t.lit("appt.cal.grid.chosen", e.dateLabel(e.date(f.at))+" "+e.hm(f.at))))
+	}
+	back := "day_" + compactDate(f.date)
+	if e.fromCal || !f.at.IsZero() || e.mineOnly {
+		back = e.calFromParams(map[string]string{"date": isoDate(f.date)}).action(calDay, f.date)
 	}
 	out = append(out, form(f.submit, submit, fields...),
-		button("day_"+compactDate(f.date), Key("appt.cal.back"), "secondary"))
+		button(back, Key("appt.cal.back"), "secondary"))
 	return out
 }
 
@@ -257,11 +323,11 @@ func (e *env) newBooking(date engine.Date, lead ...Component) (*Document, error)
 func (e *env) newBookingWith(f bookingForm, lead ...Component) (*Document, error) {
 	date := f.date
 	if len(e.leadStaff()) == 0 || len(e.activeServiceOptions()) == 0 {
-		return e.dayDocument(date, e.errNotice(errNoStaff))
+		return e.dayCal(date, e.errNotice(errNoStaff))
 	}
+	// the page title is the heading (tester (f) 2026-12-17: not twice)
 	doc := &Document{Version: 1, Title: Key("appt.cal.new_booking")}
 	doc.Components = append(doc.Components, lead...)
-	doc.Components = append(doc.Components, heading(Key("appt.cal.new_booking")))
 	doc.Components = append(doc.Components, e.form(f)...)
 	return doc, nil
 }
@@ -385,12 +451,14 @@ func (e *env) findType(code string) (*engine.AppointmentType, error) {
 }
 
 type picked struct {
-	staff   Staff
-	svc     ServiceInfo
-	date    engine.Date
-	name    string
-	typ     string
-	moveOld *Booking
+	length   int // the booking's own length (0: the service's)
+	staff    Staff
+	svc      ServiceInfo
+	date     engine.Date
+	name     string
+	typ      string
+	moveOld  *Booking
+	customer string // core customer id ("" none)
 }
 
 // pick reads and validates the fields both steps share. moveID is the booking
@@ -409,6 +477,9 @@ func (e *env) pick(a Ask, moveID string) (picked, error) {
 		if old.Source != "own" {
 			return p, errProviderMove
 		}
+		if !e.mineOK(old) {
+			return p, errNotYours
+		}
 		if len(old.Lines) != 1 {
 			return p, engine.ErrInvalid
 		}
@@ -417,9 +488,21 @@ func (e *env) pick(a Ask, moveID string) (picked, error) {
 		if !ok {
 			return p, engine.ErrInactiveService
 		}
-		p.svc, p.name, p.typ = svc, old.FirstName, old.Type
+		p.svc, p.name, p.typ, p.customer = svc, old.FirstName, old.Type, old.CustomerRef
 	} else {
-		if p.name, err = CleanName(formStr(a.Form, "first_name"), false); err != nil {
+		if e.customersOn() {
+			// both are checked on Book (place): a customer, or a walk-in's
+			// first name; a customer wins over a typed first name
+			if p.customer, err = postedCustomer(a); err != nil {
+				return p, err
+			}
+			if p.name, err = CleanName(formStr(a.Form, "first_name"), true); err != nil {
+				return p, err
+			}
+			if p.customer != "" {
+				p.name = ""
+			}
+		} else if p.name, err = CleanName(formStr(a.Form, "first_name"), false); err != nil {
 			return p, err
 		}
 		svc, ok := e.serviceBySKU(formStr(a.Form, "service"))
@@ -441,11 +524,23 @@ func (e *env) pick(a Ask, moveID string) (picked, error) {
 			svc.Service = engine.TypedService(svc.Service, *t)
 		}
 		p.svc = svc
+		if p.length, err = formLength(a.Form); err != nil {
+			return p, err
+		}
+		if p.length == e.serviceMinutes(svc) {
+			p.length = 0 // the service's own length, not a change
+		}
+	}
+	if e.mineOnly && formStr(a.Form, "staff") != e.me.ID {
+		return p, errNotYours // tester (c) 2026-12-17: a forged person
 	}
 	s, ok := e.staffByID(formStr(a.Form, "staff"))
 	keep := p.moveOld != nil && s.ID == p.moveOld.ResourceID // review M1
-	if !ok || !s.Active || s.ProviderMastered || (!e.isWho(s) && !keep) {
+	if !ok || !s.Active || s.ProviderMastered || (!e.isWho(s) && !keep) || (e.mineOnly && s.ID != e.me.ID) {
 		return p, engine.ErrResourceNotEligible
+	}
+	if p.moveOld == nil && !engine.DoneBy(p.svc.Service, s.ID) {
+		return p, engine.ErrResourceNotEligible // who does what (owner 2026-12-16)
 	}
 	p.staff = s
 	d, ok := parseISODate(formStr(a.Form, "date"))
@@ -460,7 +555,7 @@ func (e *env) pick(a Ask, moveID string) (picked, error) {
 }
 
 func (p picked) formFor(submit string, moveID string) bookingForm {
-	f := bookingForm{submit: submit, moveID: moveID, staffID: p.staff.ID, sku: p.svc.SKU, date: p.date, name: p.name, typ: p.typ}
+	f := bookingForm{submit: submit, moveID: moveID, staffID: p.staff.ID, sku: p.svc.SKU, date: p.date, name: p.name, typ: p.typ, length: p.length, customer: p.customer}
 	if p.moveOld != nil {
 		f.moveLead = p.moveOld.ResourceID
 	}
@@ -480,11 +575,11 @@ func (e *env) findTimes(a Ask, moveID string) (*Document, error) {
 		return e.stepOneError(a, moveID, p.date, err)
 	}
 	if len(slots) == 0 && !e.canOverride() {
-		return e.stepOne(a, moveID, p.date, notice("warn", e.t.lit("appt.cal.no_times", p.staff.Name, e.dateLabel(p.date))))
+		return e.stepOne(a, moveID, p.date, notice("warn", e.t.lit("appt.cal.no_times", p.staff.Name, e.shortDate(p.date))))
 	}
 	f := p.formFor(createAction(moveID), moveID)
 	f.two, f.slots, f.override = true, slots, e.canOverride()
-	return e.formDoc(moveID, p, f, notice("info", e.t.lit("appt.cal.times_for", p.staff.Name, e.dateLabel(p.date), len(slots))))
+	return e.formDoc(moveID, p, f, notice("info", Lit(e.t.n("appt.cal.times_free.", len(slots), p.staff.Name, e.shortDate(p.date)))))
 }
 
 func createAction(moveID string) string {
@@ -493,6 +588,45 @@ func createAction(moveID string) string {
 	}
 	return "create"
 }
+
+// findTimesAt is findTimes for a time picked on the calendar grid: the
+// picked time is preselected when the fresh search still offers it for the
+// chosen service, else the operator is told plainly and picks another.
+func (e *env) findTimesAt(a Ask, at time.Time) (*Document, error) {
+	date := e.dateOrToday(a)
+	p, err := e.pick(a, "")
+	if err != nil {
+		return e.newBookingWith(bookingForm{submit: "findat_" + at.Format(rowKeyTime), date: date, staffID: formStr(a.Form, "staff"),
+			sku: formStr(a.Form, "service"), name: formStr(a.Form, "first_name"), typ: formStr(a.Form, "type"), length: postedLen(a), at: at}, e.stepErr(err)...)
+	}
+	slots, err := e.freeSlots(p.staff.ID, mustReq(e, p), p.date, "", p.typ)
+	if err != nil {
+		if !isUserError(err) {
+			return nil, err
+		}
+		slots = nil
+	}
+	f := p.formFor("createcal", "")
+	f.two, f.slots, f.override, f.at = true, slots, e.canOverride(), at
+	var lead []Component
+	fits := false
+	for _, s := range slots {
+		fits = fits || s.Start.Equal(at)
+	}
+	if !fits {
+		lead = append(lead, notice("warn", e.t.lit("appt.cal.grid.no_fit", e.hm(at), p.svc.Name, p.staff.Name)))
+	}
+	if len(slots) == 0 && !e.canOverride() {
+		f.two = false
+		f.submit = "findat_" + at.Format(rowKeyTime)
+		lead = append(lead, notice("warn", e.t.lit("appt.cal.no_times", p.staff.Name, e.shortDate(p.date))))
+	}
+	return e.formDoc("", p, f, lead...)
+}
+
+// stepErr is the notice of a refused first step (a store failure is not a
+// user error and is shown as the generic notice).
+func (e *env) stepErr(err error) []Component { return []Component{e.errNotice(err)} }
 
 func mustReq(e *env, p picked) engine.Request {
 	r, _ := e.requestFor(p)
@@ -521,7 +655,17 @@ func (e *env) requestFor(p picked) (engine.Request, engine.Line) {
 			svc.Segments, svc.Requires = nil, nil // a 0.4 row moves as a 0.4 row
 		}
 	}
-	return e.request(svc)
+	req, line := e.request(svc)
+	if p.moveOld == nil && p.length > 0 && p.length != line.DurationMin {
+		// this booking's own length: the change goes on the service's last
+		// part, as for a booked visit (engine.Resized)
+		r, err := engine.Resized(engine.Appointment{State: engine.Booked, Lines: []engine.Line{line}}, p.length)
+		if err == nil {
+			line = r.Lines[0]
+			req.Lines = []engine.Line{line}
+		}
+	}
+	return req, line
 }
 
 func (e *env) formDoc(moveID string, p picked, f bookingForm, lead ...Component) (*Document, error) {
@@ -530,20 +674,37 @@ func (e *env) formDoc(moveID string, p picked, f bookingForm, lead ...Component)
 		title = Key("appt.cal.move")
 	}
 	doc := &Document{Version: 1, Title: title}
-	doc.Components = append(doc.Components, lead...)
+	// A refusal (red) sits right under the button that was pressed, where
+	// the operator is looking, never at the top of a long form (tester
+	// round 3: Book with no customer); information stays on top.
+	var refusals []Component
+	for _, c := range lead {
+		if c["type"] == "notice" && c["level"] == "error" {
+			refusals = append(refusals, c)
+			continue
+		}
+		doc.Components = append(doc.Components, c)
+	}
 	if moveID != "" && p.moveOld != nil {
 		doc.Components = append(doc.Components, heading(e.t.lit("appt.cal.moving", e.clientName(*p.moveOld), e.span(*p.moveOld))))
-	} else {
-		doc.Components = append(doc.Components, heading(title))
 	}
-	doc.Components = append(doc.Components, e.form(f)...)
+	fc := e.form(f)
+	last := len(fc)
+	for i, c := range fc {
+		if c["type"] == "form" {
+			last = i + 1
+		}
+	}
+	doc.Components = append(doc.Components, fc[:last]...)
+	doc.Components = append(doc.Components, refusals...)
+	doc.Components = append(doc.Components, fc[last:]...)
 	return doc, nil
 }
 
 func (e *env) stepOne(a Ask, moveID string, date engine.Date, lead ...Component) (*Document, error) {
 	if moveID == "" {
 		return e.newBookingWith(bookingForm{submit: "find", date: date, staffID: formStr(a.Form, "staff"),
-			sku: formStr(a.Form, "service"), name: formStr(a.Form, "first_name"), typ: formStr(a.Form, "type")}, lead...)
+			sku: formStr(a.Form, "service"), name: formStr(a.Form, "first_name"), typ: formStr(a.Form, "type"), length: postedLen(a)}, lead...)
 	}
 	return e.moveStart(moveID, date, lead...)
 }
@@ -569,10 +730,13 @@ func (e *env) moveStart(id string, date engine.Date, lead ...Component) (*Docume
 		return nil, err
 	}
 	if !ok {
-		return e.dayDocument(date, e.errNotice(errGone))
+		return e.dayCal(date, e.errNotice(errGone))
 	}
 	if old.Source != "own" {
-		return e.dayDocument(e.date(old.Start), e.errNotice(errProviderMove))
+		return e.dayCal(e.date(old.Start), e.errNotice(errProviderMove))
+	}
+	if !e.mineOK(old) {
+		return e.dayCal(date, e.errNotice(errNotYours))
 	}
 	p := picked{moveOld: &old, name: old.FirstName}
 	f := bookingForm{submit: "findmove_" + token(id), moveID: id, staffID: old.ResourceID, date: e.date(old.Start), moveLead: old.ResourceID}
@@ -653,6 +817,9 @@ func (e *env) place(a Ask, moveID string) (*Document, error) {
 	if err != nil {
 		return e.stepOneError(a, moveID, date, err)
 	}
+	if moveID == "" && e.customersOn() && p.customer == "" && p.name == "" {
+		return e.retry(a, moveID, p, e.errNotice(errCustomerRequired))
+	}
 	req, line := e.requestFor(p)
 	override := formBool(a.Form, "override")
 	actor := e.op.ActorID()
@@ -701,7 +868,7 @@ func (e *env) place(a Ask, moveID string) (*Document, error) {
 	}
 	if p.moveOld != nil {
 		if cand, err = engine.Supersede(p.moveOld.Appointment, start, p.staff.ID, cand.ID, e.deps.IDs); err != nil {
-			return e.dayDocument(e.date(p.moveOld.Start), e.errNotice(err))
+			return e.dayCal(e.date(p.moveOld.Start), e.errNotice(err))
 		}
 	}
 	if isV2(req.Services[0]) && (p.moveOld == nil || len(p.moveOld.Holds) > 0) {
@@ -757,7 +924,7 @@ func (e *env) place(a Ask, moveID string) (*Document, error) {
 	ev := engine.Event{ID: e.deps.IDs(), AppointmentID: cand.ID, ActorUserID: actor, At: e.now,
 		Kind: engine.KindStateChange, ToState: cand.State}
 	events := append(append(res.Events, pevs...), ev)
-	ch := Change{Insert: &Booking{Appointment: cand, FirstName: p.name, Type: p.typ}, Events: events}
+	ch := Change{Insert: &Booking{Appointment: cand, FirstName: p.name, Type: p.typ, CustomerRef: p.customer}, Events: events}
 	if p.moveOld != nil {
 		ch.Superseded = p.moveOld.ID
 	}
@@ -771,7 +938,11 @@ func (e *env) place(a Ask, moveID string) (*Document, error) {
 	if p.moveOld != nil {
 		msg = "appt.cal.moved"
 	}
-	return e.dayDocument(e.date(start), notice("info", e.t.lit(msg, e.clientName(Booking{FirstName: p.name}), p.staff.Name, e.hm(start))))
+	who := Booking{FirstName: p.name, CustomerRef: p.customer}
+	if nb, ok, err := e.deps.Store.Booking(cand.ID); err == nil && ok {
+		who = nb // a linked customer's first name comes from core
+	}
+	return e.dayCal(e.date(start), notice("info", e.t.lit(msg, e.clientName(who), p.staff.Name, e.hm(start))))
 }
 
 // lockedType names the type of the first block still locked for cand.
@@ -810,8 +981,27 @@ func (e *env) retry(a Ask, moveID string, p picked, lead ...Component) (*Documen
 	if err != nil {
 		return e.stepOneError(a, moveID, p.date, err)
 	}
-	f := p.formFor(createAction(moveID), moveID)
+	act := createAction(moveID)
+	if e.fromCal && moveID == "" {
+		act = "createcal"
+	}
+	f := p.formFor(act, moveID)
 	f.two, f.slots, f.override = true, slots, e.canOverride()
+	// tester (a) 2026-12-17: the refused time stays the chosen one when it
+	// is still offered; when it is gone the screen says so and no other
+	// time is chosen for the operator
+	if v, _, _ := strings.Cut(formStr(a.Form, "time"), "|"); v != "" {
+		if at, err := time.Parse(time.RFC3339, v); err == nil {
+			f.at = at.UTC()
+			offered := false
+			for _, s := range slots {
+				offered = offered || s.Start.Equal(f.at)
+			}
+			if !offered {
+				lead = append(lead, notice("warn", e.t.lit("appt.cal.grid.time_changed", e.hm(f.at))))
+			}
+		}
+	}
 	return e.formDoc(moveID, p, f, lead...)
 }
 
@@ -869,4 +1059,25 @@ func (e *env) overlapNames(ids []string, around []Booking) string {
 		}
 	}
 	return strings.Join(parts, "; ")
+}
+
+// postedLen is the typed length put back on a refused form (0: none).
+func postedLen(a Ask) int {
+	n, _ := formLength(a.Form)
+	return n
+}
+
+// servicesOf keeps the service options the person does (who does what);
+// none left keeps them all, so the form is never empty (save checks).
+func (e *env) servicesOf(staffID string, opts []Component) []Component {
+	var keep []Component
+	for _, o := range opts {
+		if sv, ok := e.serviceBySKU(fmt.Sprint(o["value"])); ok && engine.DoneBy(sv.Service, staffID) {
+			keep = append(keep, o)
+		}
+	}
+	if len(keep) == 0 {
+		return opts
+	}
+	return keep
 }

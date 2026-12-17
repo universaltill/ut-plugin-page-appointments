@@ -117,7 +117,7 @@ func ReplicaDocument(p snapshot.Payload, found bool, a ReplicaAsk) *Document {
 			if name == "" {
 				name = t.s(pack.Key(labels.Walkin))
 			}
-			rows = append(rows, []any{s.In(zone).Format("15:04") + "-" + e.In(zone).Format("15:04"), name, strings.Join(ap.Svc, ", "), state})
+			rows = append(rows, []any{ltrIn(t.locale, s.In(zone).Format("15:04")+"-"+e.In(zone).Format("15:04")), name, strings.Join(ap.Svc, ", "), state})
 		}
 		doc.Components = append(doc.Components, heading(Lit(r.Name)))
 		if len(rows) == 0 {

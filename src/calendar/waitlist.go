@@ -183,11 +183,17 @@ func (e *env) advanceWaitlist() error {
 func (e *env) waitlistDocument(lead ...Component) (*Document, error) {
 	doc := &Document{Version: 1, Title: Key("appt.cal.wl_title")}
 	doc.Components = append(doc.Components, lead...)
+	// the walk-in queue first: who is here now (was on the Day list)
+	q, err := e.queuePanel()
+	if err != nil {
+		return nil, err
+	}
+	doc.Components = append(doc.Components, q...)
 	w, ok := e.waitlister()
 	if !ok {
-		doc.Components = append(doc.Components, notice("info", Key("appt.cal.wl_unavailable")))
 		return doc, nil
 	}
+	doc.Components = append(doc.Components, heading(Key("appt.cal.wl_later")))
 	if err := e.advanceWaitlist(); err != nil {
 		return nil, err
 	}
@@ -255,7 +261,7 @@ func (e *env) waitlistDocument(lead ...Component) (*Document, error) {
 				svc = e.serviceLabel(x.SKUs[0])
 			}
 			rows = append(rows, []any{float64(x.Seq), x.FirstName, svc,
-				e.dateLabel(e.date(x.From)) + " " + e.hm(x.From) + "-" + e.hm(x.To), with, e.t.s(status)})
+				e.dateLabel(e.date(x.From)) + " " + e.ltr(e.hm(x.From)+"-"+e.hm(x.To)), with, e.t.s(status)})
 		}
 		doc.Components = append(doc.Components, table(
 			[]Component{Key("appt.cal.wl_col_no"), e.word(labels.Person), e.word(labels.Service), Key("appt.cal.wl_col_window"), Key("appt.cal.wl_col_with"), Key("appt.cal.wl_col_status")},
@@ -269,8 +275,7 @@ func (e *env) waitlistDocument(lead ...Component) (*Document, error) {
 			}
 		}
 	}
-	doc.Components = append(doc.Components, heading(Key("appt.cal.wl_add")), e.waitForm(),
-		button("today", Key("appt.cal.back"), "secondary"))
+	doc.Components = append(doc.Components, heading(Key("appt.cal.wl_add")), e.waitForm())
 	return doc, nil
 }
 
@@ -551,4 +556,10 @@ func (e *env) bookOffer(ent engine.WaitEntry, freed Booking) (*Document, bool, e
 	}
 	d, err := e.waitlistDocument(notice("info", e.t.lit("appt.cal.booked", ent.FirstName, st.Name, e.hm(cand.Start))))
 	return d, true, err
+}
+
+// walkinsDocument is where every walk-in queue action lands: the walk-ins
+// and waiting list page.
+func (e *env) walkinsDocument(lead ...Component) (*Document, error) {
+	return e.waitlistDocument(lead...)
 }

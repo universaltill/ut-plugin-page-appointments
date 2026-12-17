@@ -109,7 +109,7 @@ func TestQueue_CallNextRecallSkip(t *testing.T) {
 	enqueue(c, "w1", 14, "Sam", jan14(t, 9, 50))
 	enqueue(c, "w2", 15, "Alex", jan14(t, 9, 55))
 	d := callDeps(c)
-	doc := run(t, d, ask("", now, cashier, nil)).Document
+	doc := run(t, d, walkins(now, cashier)).Document
 	if !hasAction(doc, "call_next") || !hasAction(doc, "call_w1") || !hasAction(doc, "call_w2") {
 		t.Fatalf("call buttons missing: %s", text(doc))
 	}
@@ -164,7 +164,7 @@ func TestQueue_CallWhileEveryoneBusyNamesNoResource(t *testing.T) {
 func TestQueue_NoCallerNoCallButtons(t *testing.T) {
 	f := newFake(t)
 	f.queue = []Queued{{FirstName: "Sam", ServiceSKU: "cut", Walkin: engine.Walkin{ID: "w1", Seq: 1, Arrived: jan14(t, 9, 0), DurationMin: 30}}}
-	doc := run(t, newDeps(f), ask("", jan14(t, 9, 0), cashier, nil)).Document
+	doc := run(t, newDeps(f), walkins(jan14(t, 9, 0), cashier)).Document
 	if hasAction(doc, "call_next") || hasAction(doc, "call_w1") {
 		t.Fatal("call buttons without a caller store")
 	}
@@ -177,10 +177,10 @@ func TestQueue_NoCallerNoCallButtons(t *testing.T) {
 func TestQueue_WordsFollowLabelPack(t *testing.T) {
 	c := newCallFake(t)
 	enqueue(c, "w1", 1, "Sam", jan14(t, 9, 0))
-	doc := run(t, callDeps(c), ask("", jan14(t, 9, 0), cashier, nil)).Document
+	doc := run(t, callDeps(c), walkins(jan14(t, 9, 0), cashier)).Document
 	has(t, doc, "First free barber")
 	c.prefs.LabelPack = "clinic"
-	doc = run(t, callDeps(c), ask("", jan14(t, 9, 0), cashier, nil)).Document
+	doc = run(t, callDeps(c), walkins(jan14(t, 9, 0), cashier)).Document
 	has(t, doc, "First free practitioner")
 	has(t, doc, "Patient")
 	lacks(t, doc, "First free barber")
@@ -314,7 +314,7 @@ func TestQueue_CallButtonsCapped(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		c.add(t, "b"+string(rune('a'+i)), "st1", engine.Booked, jan14(t, 11+i, 0), 30, "Bo")
 	}
-	doc := run(t, callDeps(c), ask("", jan14(t, 9, 30), cashier, nil)).Document
+	doc := run(t, callDeps(c), walkins(jan14(t, 9, 30), cashier)).Document
 	n := 0
 	for _, x := range doc.Components {
 		if a, _ := x["action"].(string); strings.HasPrefix(a, "call_w") {
@@ -326,20 +326,20 @@ func TestQueue_CallButtonsCapped(t *testing.T) {
 	}
 }
 
-// Review #1: the worst case of the day page (a full queue with call buttons, a
+// Review #1: the worst case of the walk-ins page (a full queue with call buttons, a
 // called entry, every per-booking button) stays within the view format's
 // component limit (run() validates the document).
-func TestDayPage_WorstCaseComponentBudget(t *testing.T) {
+func TestWalkinsPage_WorstCaseComponentBudget(t *testing.T) {
 	c := newCallFake(t)
 	for i := 0; i < maxQueueButtons+30; i++ {
 		enqueue(c, "w"+string(rune('a'+i%26))+string(rune('a'+i/26)), int64(i+1), "Sam", jan14(t, 9, 0))
 	}
 	c.calls = append(c.calls, Call{QueueID: "waa", Seq: 1, ResourceID: "st1", At: jan14(t, 9, 29), Count: 1})
-	for i := 0; i < maxOpenButtons+40; i++ {
+	for i := 0; i < 100; i++ {
 		res := []string{"st1", "st2"}[i%2]
 		c.add(t, "b"+string(rune('a'+i%26))+string(rune('a'+i/26)), res, engine.Booked, jan14(t, 9, 0).Add(time.Duration(i/2)*5*time.Minute), 5, "Bo")
 	}
-	doc := run(t, callDeps(c), ask("", jan14(t, 9, 30), cashier, nil)).Document
+	doc := run(t, callDeps(c), walkins(jan14(t, 9, 30), cashier)).Document
 	t.Logf("worst case: %d components", len(doc.Components))
 	if n := len(doc.Components); n > maxComponents {
 		t.Fatalf("%d components", n)
@@ -383,7 +383,7 @@ func TestQueue_CalledEntriesKeepTheirButtons(t *testing.T) {
 	for i := 0; i < 6; i++ {
 		run(t, d, ask("call_next", now.Add(time.Duration(i)*time.Minute), cashier, nil))
 	}
-	doc := run(t, d, ask("", now.Add(10*time.Minute), cashier, nil)).Document
+	doc := run(t, d, walkins(now.Add(10*time.Minute), cashier)).Document
 	if !hasAction(doc, "recall_wf") || !hasAction(doc, "skip_wf") || !hasAction(doc, "call_wg") {
 		t.Fatalf("buttons: %s", text(doc))
 	}
@@ -412,9 +412,9 @@ func TestBoard_RefreshFollowsSetting(t *testing.T) {
 	if !strings.Contains(string(b), `"refresh":{"every_s":10}`) {
 		t.Fatalf("wire shape: %s", b)
 	}
-	// only the board refreshes: the day page never does
+	// only the board refreshes: the calendar never does
 	if day := run(t, d, Ask{View: ViewDay, Locale: "en", Now: jan14(t, 10, 0)}).Document; day.Refresh != nil {
-		t.Fatal("day page refreshes")
+		t.Fatal("calendar refreshes")
 	}
 	for _, bad := range []int{2, 61} {
 		if errs := CheckDocument(Document{Version: 1, Refresh: &Refresh{EverySeconds: bad}}); len(errs) == 0 {

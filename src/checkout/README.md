@@ -1,26 +1,26 @@
 # src/checkout and src/logbook: what is built
 
 Pure logic (slices #7115, #7116). `src/adapter` (`Checkout`, `Desk`) wires the
-store, the outbox and the manual completion by receipt (the calendar's
-"Complete with a receipt" screen, over `sales.receipts.v1`) on the plugin's own
+store, the outbox and the manual completion by receipt (no screen uses it
+since the picker page went, 2026-12-16; over `sales.receipts.v1`) on the plugin's own
 database (ut-docs#7208). Binding rules of appointment-v1.md section 6: no
 deposit logic, no client name on the basket line or the receipt. Locale keys
 are in `locales/en.json` (English only; Weblate translates).
 
-The checkout handoff (ut-docs#7115) is built and dark: the setting
-`checkout_handoff` is off by default. The overlay view `appointments.till`
+The checkout handoff (ut-docs#7115) is on by default since 2026-12-16 (setting
+`checkout_handoff`). The overlay view `appointments.till`
 offers the basket lines (core seam `sell.overlay`, ut-docs#7206); the manifest
 hook `sale.completed` is routed by `app.onSaleCompleted` to
 `Processor.HandleSaleCompleted`.
 
 | Function | State |
 |---|---|
-| `BuildLines` (basket line spec, ref `appt:<id>:<i>`, no price, quote is display only) | Done: used by the till overlay (`src/calendar/overlay.go`). Core prices the line from the catalogue. |
+| `BuildLines` (basket line spec, ref `appt:<id>:<i>`, no price, quote is display only) | Done: used by the till overlay (`src/calendar/overlay.go`, `src/calendar/tillpay.go`). Core prices the line from the catalogue. |
 | `ParseRef`, `HandleSaleCompleted` (match by ref and `ref_plugin`, complete once, two-step checked_in -> in_service -> completed) | Done: only lines whose `ref_plugin` is `PluginID` count; only `sale_type` `sale` counts (a return, a missing or an unknown type completes nothing, fail closed) and a partial sale (a service line removed) completes nothing; redelivery is a no-op. |
 | `Processor.Store` (`Commit`: appointment, events, outbox) | Done: `adapter.Checkout`. The host has no transaction, so the three writes are ordered (state, events, outbox) and `Pending` rebuilds the outbox row of a completed appointment a crash left out. |
 | `Processor.Flush`, `Publisher` (publish, mark only on code 0, republish on next event) | Done: runs on every event and on the schedule tick. |
 | `BuildPayload`, `EventName` | Done (name pinned to manifest.json by a test). |
-| `CompleteByReceipt`, `ReceiptChecker` (manual path, B2) | Done: the recovery when `sale.completed` is lost, the setting is off, or the sale was rung on a replica. |
+| `CompleteByReceipt`, `ReceiptChecker` (manual path, B2) | Built, no screen since 2026-12-16 (picker page removed by the owner): a lost `sale.completed`, the setting off, or a sale rung on a replica has no manual completion until the "Mark as paid already" card. |
 | `logbook.Parse`, `Consumer.Handle`, `EntryID` | Waits for a logbook plugin repo (#3700) with linked mode (#3702): it owns `EntryStore` and `StaffDirectory`. This package moves there. |
 | "unmapped says so" (`KeyUnmapped`) and the mapping screen | #7116 UI and #7113 persistence of `logbook_staff_ref`. |
 

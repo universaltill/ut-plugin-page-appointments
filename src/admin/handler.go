@@ -44,6 +44,7 @@ type ActionRequest struct {
 	Action   string         `json:"action"`
 	Form     map[string]any `json:"form"`
 	Invalid  []string       `json:"invalid"`
+	Row      string         `json:"row,omitempty"`
 	Locale   string         `json:"locale"`
 	Operator *Operator      `json:"operator"`
 }
@@ -57,6 +58,9 @@ type Handler struct {
 	Repo   *store.Repository
 	NewID  engine.IDGen
 	Prices PriceLookup // optional; nil shows no price
+	// Names is the catalogue name of a service SKU (optional; nil or not
+	// found shows the code).
+	Names func(sku string) (string, bool)
 	// CanAdmin decides whether the operator may use the admin pages. When it
 	// is nil the handler fails closed with DefaultCanAdmin: no operator
 	// (sign-in off) or a manager, admin or owner role.
@@ -152,7 +156,19 @@ func (h *Handler) HandleAction(ctx context.Context, req ActionRequest) (Response
 	case ActShowResource:
 		resource = f.str("resource")
 	case ActSaveService:
+		resource = f.str("sku")
 		err = h.saveService(ctx, f)
+	case ActEditService:
+		resource = strings.TrimPrefix(req.Row, "s")
+		if !strings.HasPrefix(req.Row, "s") || !skuPattern.MatchString(resource) {
+			resource, err = "", store.ErrInvalidInput
+		} else {
+			doc, berr := h.build(ctx, req.View, req.Locale, resource, nil)
+			if berr != nil {
+				return Response{}, berr
+			}
+			return docResp(doc), nil
+		}
 	case ActShowHours:
 		resource = f.str("resource")
 	case ActAddHours:
@@ -180,7 +196,24 @@ func (h *Handler) HandleAction(ctx context.Context, req ActionRequest) (Response
 	case ActRemoveBlock:
 		err = h.Repo.DeleteBlock(ctx, f.str("entry"))
 	default:
+		if rest, ok := strings.CutPrefix(req.Action, ActSaveDoes+"_"); ok {
+			err = h.saveDoes(ctx, rest, f)
+			break
+		}
+		if r, handled, herr := h.hoursRowAction(ctx, req.Action, f); handled {
+			resource, err = r, herr
+			break
+		}
 		return h.answer(ctx, req.View, req.Locale, "", errors.New("unknown"), "appointments.admin.error.unknown")
+	}
+	var he *hoursError
+	if errors.As(err, &he) {
+		n := Notice{Type: "notice", Level: "error", Text: L(he.text(req.Locale))}
+		doc, berr := h.build(ctx, req.View, req.Locale, resource, &n)
+		if berr != nil {
+			return Response{}, berr
+		}
+		return docResp(doc), nil
 	}
 	if err != nil {
 		return h.answer(ctx, req.View, req.Locale, resource, err, ErrorKey(err))
@@ -318,12 +351,13 @@ func (h *Handler) saveService(ctx context.Context, f formValues) error {
 		if err != nil {
 			return err
 		}
-		for _, r := range resourceToggles(rs) {
+		for _, r := range resourceToggles(servers(rs)) {
 			if f.flag(r.field) {
 				svc.ResourceIDs = append(svc.ResourceIDs, r.id)
 			}
 		}
 	}
+	syncPerson(&svc)
 	return h.Repo.SaveService(ctx, svc)
 }
 
@@ -352,8 +386,15 @@ func (h *Handler) addHours(ctx context.Context, f formValues) error {
 	if err != nil {
 		return err
 	}
+	if end == 0 { // 00:00 as an end is midnight
+		end = 24 * 60
+	}
 	hours := rec.WorkingHours
-	hours[d] = append(append([]engine.Window(nil), hours[d]...), engine.Window{StartMin: start, EndMin: end})
+	nw := engine.Window{StartMin: start, EndMin: end}
+	if err := checkDayWindow(d, nw, hours[d], -1); err != nil {
+		return err
+	}
+	hours[d] = append(append([]engine.Window(nil), hours[d]...), nw)
 	return h.Repo.SetWorkingHours(ctx, rec.ID, hours)
 }
 

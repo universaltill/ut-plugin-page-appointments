@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 
@@ -113,21 +112,6 @@ func serviceTiming(f formValues, svc *engine.Service) error {
 		svc.Requires = append(svc.Requires, engine.Requirement{Kind: need})
 	}
 	return nil
-}
-
-// timingText is "30+30+15" for a service with segments (buffer left out:
-// it has its own column), else the duration.
-func timingText(s engine.Service) string {
-	if len(s.Segments) == 0 {
-		return ""
-	}
-	var parts []string
-	for _, g := range s.Segments {
-		if g.Kind != engine.SegmentBuffer {
-			parts = append(parts, strconv.Itoa(g.Min))
-		}
-	}
-	return strings.Join(parts, "+")
 }
 
 func needsText(locale string, pack labels.Pack, s engine.Service) string {

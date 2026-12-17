@@ -192,3 +192,20 @@ func TestReceiptsAlwaysAskForToday_7267(t *testing.T) {
 		t.Fatal("no view call")
 	}
 }
+
+func TestUsers(t *testing.T) {
+	fake(t, func(name string, _ json.RawMessage) (json.RawMessage, error) {
+		if name != "users.list.v1" {
+			t.Fatalf("view %s", name)
+		}
+		return json.RawMessage(`[{"id":"u1","display_name":"Alex","active":true},{"id":"u2","display_name":"Old","active":false},{"id":"","display_name":"x","active":true}]`), nil
+	})
+	us, err := hostview.Users()
+	if err != nil || len(us) != 2 || us[0].ID != "u1" || us[0].Name != "Alex" || !us[0].Active || us[1].Active {
+		t.Fatalf("%+v %v", us, err)
+	}
+	fake(t, func(string, json.RawMessage) (json.RawMessage, error) { return nil, plugin.ErrDenied })
+	if _, err := hostview.Users(); err == nil {
+		t.Fatal("a denied view gave users")
+	}
+}

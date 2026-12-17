@@ -157,7 +157,13 @@ var cashier = &Operator{UserID: "u-cash", Role: "cashier"}
 
 func ask(action string, now time.Time, op *Operator, form map[string]any) Ask {
 	return Ask{View: ViewDay, Action: action, Form: form, Locale: "en", Operator: op, Now: now,
-		Params: map[string]string{"date": "2026-01-14"}}
+		Params: map[string]string{"view": "list", "date": "2026-01-14"}}
+}
+
+// walkins is the walk-ins and waiting list page, where the walk-in queue
+// lives since the Day list went (owner 2026-12-16).
+func walkins(now time.Time, op *Operator) Ask {
+	return Ask{View: ViewWaitlist, Locale: "en", Operator: op, Now: now}
 }
 
 // run asks and fails the test on an error or an invalid document.
@@ -205,9 +211,31 @@ func lacks(t testing.TB, d *Document, bad string) {
 	}
 }
 
-func hasAction(d *Document, action string) bool {
+// actionsOf is every action a person can press on the page: buttons and
+// forms, and the items and More menu of an actions row (ut-docs#8451).
+func actionsOf(d *Document) []string {
+	var out []string
 	for _, c := range d.Components {
-		if c["action"] == action {
+		if a, ok := c["action"].(string); ok {
+			out = append(out, a)
+		}
+		if c["type"] == "actions" {
+			for _, it := range c["items"].([]Component) {
+				out = append(out, it["action"].(string))
+			}
+			if m, ok := c["menu"].(Component); ok {
+				for _, it := range m["items"].([]Component) {
+					out = append(out, it["action"].(string))
+				}
+			}
+		}
+	}
+	return out
+}
+
+func hasAction(d *Document, action string) bool {
+	for _, a := range actionsOf(d) {
+		if a == action {
 			return true
 		}
 	}
@@ -216,8 +244,8 @@ func hasAction(d *Document, action string) bool {
 
 func actionWithPrefix(t testing.TB, d *Document, prefix string) string {
 	t.Helper()
-	for _, c := range d.Components {
-		if a, _ := c["action"].(string); strings.HasPrefix(a, prefix) {
+	for _, a := range actionsOf(d) {
+		if strings.HasPrefix(a, prefix) {
 			return a
 		}
 	}

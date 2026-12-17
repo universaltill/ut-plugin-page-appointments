@@ -125,7 +125,7 @@ func checkDocument(t *testing.T, d admin.Document) {
 	}
 	allowed := map[string][]string{
 		"heading": {"type", "text"}, "text": {"type", "text"}, "notice": {"type", "level", "text"},
-		"table": {"type", "columns", "rows"}, "empty_state": {"type", "title", "body"},
+		"table": {"type", "columns", "rows", "row_action", "row_keys"}, "empty_state": {"type", "title", "body"},
 		"form": {"type", "action", "submit", "fields"},
 	}
 	for i, c := range cs {
@@ -174,6 +174,16 @@ func checkTable(t *testing.T, m map[string]any) {
 	for _, c := range cols {
 		cm := c.(map[string]any)
 		checkText(t, cm["label"], "column")
+	}
+	// ut-docs#7468: one row button and one key per row (null: no button)
+	if ra, ok := m["row_action"].(map[string]any); ok {
+		keys, _ := m["row_keys"].([]any)
+		if len(keys) != len(rows) || !nameRe.MatchString(ra["action"].(string)) {
+			t.Errorf("row_action %v with %d keys for %d rows", ra, len(keys), len(rows))
+		}
+		checkText(t, ra["label"], "row_action")
+	} else if m["row_keys"] != nil {
+		t.Error("row_keys without a row_action")
 	}
 	for ri, r := range rows {
 		cells := r.([]any)
@@ -228,6 +238,9 @@ func checkForm(t *testing.T, m map[string]any) {
 		kind := fm["kind"]
 		if !contains([]string{"text", "number", "money", "select", "toggle"}, kind.(string)) {
 			t.Errorf("kind %v", kind)
+		}
+		if _, st := fm["step"]; st && kind != "number" {
+			t.Errorf("%s: a stepper on a %v field", name, kind)
 		}
 		if kind == "select" {
 			opts := fm["options"].([]any)
@@ -316,7 +329,7 @@ func TestLocale_EveryKeyDefinedAndUsed(t *testing.T) {
 		if pass == "empty" {
 			h, _ = newHandler(t)
 		}
-		for _, v := range []string{admin.ViewResources, admin.ViewServices, admin.ViewHours, admin.ViewTimeOff, admin.ViewSettings, admin.ViewTypes} {
+		for _, v := range []string{admin.ViewResources, admin.ViewServices, admin.ViewHours, admin.ViewTimeOff, admin.ViewSettings, admin.ViewTypes, admin.ViewWhoDoes} {
 			d := view(t, h, v, "")
 			b, _ := json.Marshal(d)
 			var g any
@@ -338,9 +351,19 @@ func TestLocale_EveryKeyDefinedAndUsed(t *testing.T) {
 	// keys the manifest names (entry label, retention reason); scripts/validate.sh checks they exist
 	used["appointments.nav.today"] = true
 	used["appointments.nav.till"] = true
-	used["appointments.nav.board"] = true
-	used["appointments.nav.waitlist"] = true
-	used["appointments.nav.types"] = true
+	used["appointments.nav.appointments"] = true
+	used["appointments.nav.board"] = true // the board's title (calendar/board.go)
+	// the section navigation of the one Appointments page (src/app/sections.go)
+	sec, err := os.ReadFile("../app/sections.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range regexp.MustCompile(`"(appointments\.nav\.[a-z_]+(?:\.[a-z_]+)*)"`).FindAllStringSubmatch(string(sec), -1) {
+		used[m[1]] = true
+	}
+	for _, tab := range []string{"team", "settings"} { // "appointments.nav.sub." + tab
+		used["appointments.nav.sub."+tab] = true
+	}
 	// table cells resolved through the bundle (cell()), so no key in the JSON
 	used["appointments.admin.types.yes"] = true
 	used["appointments.admin.types.no"] = true
@@ -352,10 +375,24 @@ func TestLocale_EveryKeyDefinedAndUsed(t *testing.T) {
 	// warnings resolved through the bundle (cell() + Sprintf), drawn in round2_test.go
 	used["appointments.admin.services.warn_no_person"] = true
 	used["appointments.admin.services.warn_no_kind"] = true
+	// part C: one service's screen (Change) and the Who does what page; texts
+	// resolved through cell() + Sprintf
+	er, _ := filled.HandleAction(ctx, admin.ActionRequest{View: admin.ViewServices, Action: admin.ActEditService, Row: "scut"})
+	b, _ = json.Marshal(er.Document)
+	_ = json.Unmarshal(b, &g)
+	collectKeys(g, used)
+	for _, k := range []string{"services.done_by", "services.edit_title", "whodoes.does", "whodoes.everyone", "whodoes.no_one", "whodoes.warn_no_one", "whodoes.title"} {
+		used["appointments.admin."+k] = true
+	}
 	// the rota part of the Hours page shows only with a rota set
 	// (TestHoursPage_BreaksAndRota draws it); "anchor" is a cell()
 	for _, k := range []string{"add_submit", "anchor", "clear_submit", "col.week", "stop_submit"} {
 		used["appointments.admin.rota."+k] = true
+	}
+	// Hours refusals are cell() text (hours_edit.go); col.to heads the
+	// breaks table, drawn only once a break exists.
+	for _, k := range []string{"col.to", "err_order", "err_overlap", "err_overnight", "err_range"} {
+		used["appointments.admin.hours."+k] = true
 	}
 	var missing, unused []string
 	for k := range used {
@@ -473,7 +510,7 @@ func TestServices_SaveListPriceFromCatalogue(t *testing.T) {
 	// a service with no catalogue price shows an empty cell, not a made-up one
 	act(t, h, admin.ViewServices, admin.ActSaveService, map[string]any{"sku": "dye", "duration_min": "90", "buffer_min": "0", "all_resources": true})
 	b, _ = json.Marshal(view(t, h, admin.ViewServices, ""))
-	if !strings.Contains(string(b), `"dye",90,"",0,"*","","Inactive",null`) {
+	if !strings.Contains(string(b), `"dye",90,0,0,"Everyone","","Inactive",null`) {
 		t.Fatalf("%s", b)
 	}
 	for name, form := range map[string]map[string]any{
@@ -507,7 +544,7 @@ func TestHours_AddShowClear(t *testing.T) {
 		t.Fatalf("%s", b)
 	}
 	b, _ = json.Marshal(view(t, h, admin.ViewHours, "r1"))
-	if !strings.Contains(string(b), `["09:00","12:30"]`) || !strings.Contains(string(b), `["10:00","24:00"]`) {
+	if !strings.Contains(string(b), `"value":"12:30"`) || !strings.Contains(string(b), `"value":"24:00"`) {
 		t.Fatalf("%s", b)
 	}
 	// Monday is listed before Sunday
@@ -520,8 +557,6 @@ func TestHours_AddShowClear(t *testing.T) {
 		t.Fatalf("%+v", rec.WorkingHours)
 	}
 	for name, f := range map[string]map[string]any{
-		"overlap":    {"resource": "r1", "weekday": "0", "start": "11:00", "end": "12:00"},
-		"reverse":    {"resource": "r1", "weekday": "2", "start": "12:00", "end": "11:00"},
 		"format":     {"resource": "r1", "weekday": "2", "start": "9am", "end": "11:00"},
 		"minutes":    {"resource": "r1", "weekday": "2", "start": "09:60", "end": "11:00"},
 		"past 24:00": {"resource": "r1", "weekday": "2", "start": "09:00", "end": "24:30"},
@@ -529,6 +564,15 @@ func TestHours_AddShowClear(t *testing.T) {
 	} {
 		wantNotice(t, act(t, h, admin.ViewHours, admin.ActAddHours, f), "error", "appointments.admin.error.invalid_input")
 		_ = name
+	}
+	// Overlap and reversed windows are refused in words (owner 2026-12-16).
+	for _, f := range []map[string]any{
+		{"resource": "r1", "weekday": "0", "start": "11:00", "end": "12:00"},
+		{"resource": "r1", "weekday": "2", "start": "12:00", "end": "11:00"},
+	} {
+		if n, _ := firstNotice(act(t, h, admin.ViewHours, admin.ActAddHours, f)); n.Level != "error" || n.Text.Literal == "" {
+			t.Fatalf("%v: %+v", f, n)
+		}
 	}
 	wantNotice(t, act(t, h, admin.ViewHours, admin.ActAddHours, map[string]any{"resource": "ghost", "weekday": "1", "start": "09:00", "end": "10:00"}), "error", "appointments.admin.error.not_found")
 }
@@ -833,13 +877,13 @@ func TestTableCellsComeFromTheBundle_N14(t *testing.T) {
 	}
 }
 
-// ut-docs#7115: the checkout_handoff toggle, off by default, manager-only
+// ut-docs#7115: the checkout_handoff toggle, on by default (2026-12-16), manager-only
 // like the rest of the settings page, round-trips, and shows its help text.
 func TestSettings_CheckoutHandoffToggle(t *testing.T) {
 	h, repo := newHandler(t)
 	d := view(t, h, admin.ViewSettings, "")
-	if v := fieldValue(t, d, admin.ActSaveSettings, "checkout_handoff"); v != false {
-		t.Fatalf("default value %v, want false", v)
+	if v := fieldValue(t, d, admin.ActSaveSettings, "checkout_handoff"); v != true {
+		t.Fatalf("default value %v, want true (on since 2026-12-16)", v)
 	}
 	b, _ := json.Marshal(d)
 	for _, k := range []string{"appointments.admin.settings.field.checkout_handoff", "appointments.admin.settings.checkout_handoff_help"} {

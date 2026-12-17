@@ -75,7 +75,7 @@ func TestTill_CheckedInBookingGetsOneSuggestionPerService(t *testing.T) {
 		want := []string{"Cut", "Colour"}[i]
 		sku := []string{"cut", "colour"}[i]
 		ref := fmt.Sprintf("appt:a1:%d", i)
-		if it.Label["literal"] != want || it.Detail["literal"] != "10:30" ||
+		if it.Label["literal"] != want || it.Detail["literal"] != []string{"Add to basket · 30 min", "Add to basket · 60 min"}[i] ||
 			it.Effect.Add.SKU != sku || it.Effect.Add.Ref != ref || !refRE.MatchString(ref) {
 			t.Errorf("item %d: %+v", i, it)
 		}
@@ -88,7 +88,7 @@ func TestTill_CheckedInBookingGetsOneSuggestionPerService(t *testing.T) {
 	if doc.Components[0]["type"] != "text" {
 		t.Fatalf("the section must come first: %v", doc.Components[0])
 	}
-	has(t, doc, "Each tap adds one service at the shop price.")
+	has(t, doc, "Each tap adds one service at the till price.")
 	if n := strings.Count(text(doc), "Each tap adds one service"); n != 1 {
 		t.Fatalf("notice shown %d times", n)
 	}
@@ -134,7 +134,7 @@ func TestTill_OnlyCheckedInAndInServiceOwnBookings(t *testing.T) {
 		t.Fatalf("suggestions for non-checkout bookings: %+v", s)
 	}
 	// booked bookings exist, nobody checked in: one hint, no heading
-	has(t, doc, "Check a visit in to take its services to the till.")
+	has(t, doc, "Tap a visit to start it and add its services to the basket.")
 	lacks(t, doc, "Take to till:")
 	// in service counts
 	f.add(t, "is", "st2", engine.InService, jan14(t, 9, 40), 30, "G")
@@ -142,7 +142,7 @@ func TestTill_OnlyCheckedInAndInServiceOwnBookings(t *testing.T) {
 	if s := suggestionsOf(t, doc); len(s) != 1 || s[0].Items[0].Effect.Add.Ref != "appt:is:0" {
 		t.Fatalf("%+v", s)
 	}
-	lacks(t, doc, "Check a visit in to take")
+	lacks(t, doc, "Tap a visit to start it")
 }
 
 func TestTill_NothingBookedShowsOnlyTheEmptyState(t *testing.T) {
@@ -150,7 +150,7 @@ func TestTill_NothingBookedShowsOnlyTheEmptyState(t *testing.T) {
 	f.handoff = true
 	doc := run(t, newDeps(f), tillAsk(t, "")).Document
 	has(t, doc, "Nothing booked today")
-	lacks(t, doc, "Check a visit in to take")
+	lacks(t, doc, "Tap a visit to start it")
 	lacks(t, doc, "Take to till")
 }
 

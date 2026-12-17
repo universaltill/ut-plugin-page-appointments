@@ -49,7 +49,7 @@ func TestChairIsAPlace_NeverInStaffPickers(t *testing.T) {
 	if got := formOptions(nb, "queue_add", "staff"); len(got) > 0 && !sameSet(got, anyStaff, "st1", "st2") {
 		t.Fatalf("queue staff %v", got)
 	}
-	day := run(t, d, Ask{View: ViewDay, Locale: "en", Operator: cashier, Now: now, Params: map[string]string{"date": "2026-01-14"}}).Document
+	day := run(t, d, walkins(now, cashier)).Document
 	if got := formOptions(day, "queue_add", "staff"); !sameSet(got, anyStaff, "st1", "st2", "st3") && !sameSet(got, anyStaff, "st1", "st2") {
 		t.Fatalf("queue staff %v, want any + people only", got)
 	}
@@ -128,16 +128,18 @@ func TestOlderScreens_FollowTheLabelPack(t *testing.T) {
 	f := w.rulerStore.fakeStore
 	f.add(t, "a1", "st1", engine.CheckedIn, jan14(t, 10, 0), 30, "Sam")
 	now := jan14(t, 9, 0)
-	day := run(t, d, Ask{View: ViewDay, Locale: "en", Operator: cashier, Now: now, Params: map[string]string{"date": "2026-01-14"}}).Document
-	for _, want := range []string{"Patient", "Treatment", "Waiting room"} {
+	f.queue = []Queued{{FirstName: "Kai", ServiceSKU: "cut", Walkin: engine.Walkin{ID: "w1", Seq: 1, Arrived: now, DurationMin: 30}}}
+	day := run(t, d, walkins(now, cashier)).Document
+	for _, want := range []string{"Patient", "Treatment"} {
 		has(t, day, want)
 	}
+	has(t, run(t, d, ask("open_a1", now, cashier, nil)).Document, "Waiting room")
 	nb := run(t, d, ask("new", now, cashier, nil)).Document
 	has(t, nb, "Practitioner")
 	has(t, nb, "Treatment")
 	det := run(t, d, ask("open_a1", now, cashier, nil)).Document
-	has(t, det, "Practitioner: Ana")
-	has(t, det, "Treatment: Cut")
+	has(t, det, `{"literal":"Ana"}`) // a person row (core's user icon), no label to translate
+	has(t, det, "Cut · 30 min")
 	has(t, det, "Patient cancels")
 	wl := run(t, d, Ask{View: ViewWaitlist, Locale: "en", Operator: cashier, Now: now}).Document
 	has(t, wl, "Practitioner")
@@ -180,7 +182,7 @@ func TestQueue_SeatHoldsTheRoom(t *testing.T) {
 	d := v2Deps(r)
 	now := jan14(t, 10, 10)
 	run(t, d, ask("queue_add", now, cashier, map[string]any{"first_name": "Sam", "service": "tint", "staff": "any"}))
-	seat := actionWithPrefix(t, run(t, d, ask("", now, cashier, nil)).Document, "seat_")
+	seat := actionWithPrefix(t, run(t, d, walkins(now, cashier)).Document, "seat_")
 	ans := run(t, d, ask(seat, now, cashier, nil))
 	has(t, ans.Document, "Sam is seated with Ana · Room 2.")
 	var w Booking
@@ -216,7 +218,7 @@ func TestQueue_SeatRefusedWhenNoRoomFree(t *testing.T) {
 	d := v2Deps(r)
 	now := jan14(t, 10, 10)
 	run(t, d, ask("queue_add", now, cashier, map[string]any{"first_name": "Sam", "service": "tint", "staff": "any"}))
-	seat := actionWithPrefix(t, run(t, d, ask("", now, cashier, nil)).Document, "seat_")
+	seat := actionWithPrefix(t, run(t, d, walkins(now, cashier)).Document, "seat_")
 	ans := run(t, d, ask(seat, now, cashier, nil))
 	has(t, ans.Document, "The earliest is 11:00 with Ana · Room 1.")
 	if len(f.queue) != 1 || len(f.rows) != 1 {

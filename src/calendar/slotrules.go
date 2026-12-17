@@ -49,13 +49,3 @@ func unlockAt(b engine.ProtectedBlock) time.Time {
 	}
 	return b.Start.Add(-time.Duration(u) * time.Minute)
 }
-
-// blockText says what a block keeps and until when, or that it is open now.
-func (e *env) blockText(b engine.ProtectedBlock) string {
-	span := e.hm(b.Start) + "-" + e.hm(b.End)
-	at := unlockAt(b)
-	if !e.now.Before(at) {
-		return e.t.s("appt.cal.protected_open", span, e.typeLabel(b.Type))
-	}
-	return e.t.s("appt.cal.protected_block", span, e.typeLabel(b.Type), e.dateLabel(e.date(at))+" "+e.hm(at))
-}

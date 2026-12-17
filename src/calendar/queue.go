@@ -327,16 +327,16 @@ func (e *env) nextSeq(q []Queued) int64 {
 func (e *env) queueAdd(a Ask) (*Document, error) {
 	name, err := CleanName(formStr(a.Form, "first_name"), true)
 	if err != nil {
-		return e.dayDocument(e.today(), e.errNotice(err))
+		return e.walkinsDocument(e.errNotice(err))
 	}
 	svc, ok := e.serviceBySKU(formStr(a.Form, "service"))
 	if !ok || !svc.Active {
-		return e.dayDocument(e.today(), e.errNotice(engine.ErrInactiveService))
+		return e.walkinsDocument(e.errNotice(engine.ErrInactiveService))
 	}
 	var ids []string
 	if sid := formStr(a.Form, "staff"); sid != "" && sid != anyStaff {
 		if s, ok := e.staffByID(sid); !ok || !s.Active || !e.servesWalkIns(s) {
-			return e.dayDocument(e.today(), e.errNotice(engine.ErrInvalid))
+			return e.walkinsDocument(e.errNotice(engine.ErrInvalid))
 		}
 		ids = []string{sid}
 	}
@@ -359,7 +359,7 @@ func (e *env) queueAdd(a Ask) (*Document, error) {
 	if err := e.deps.Store.Commit(Change{Enqueue: &w}); err != nil {
 		return nil, err
 	}
-	return e.dayDocument(e.today(), notice("info", e.t.lit("appt.cal.q_added", e.queueName(w))))
+	return e.walkinsDocument(notice("info", e.t.lit("appt.cal.q_added", e.queueName(w))))
 }
 
 // queueDrop removes a walk-in who left.
@@ -373,10 +373,10 @@ func (e *env) queueDrop(tk string) (*Document, error) {
 			if err := e.deps.Store.Commit(Change{Dequeue: w.ID}); err != nil {
 				return nil, err
 			}
-			return e.dayDocument(e.today(), notice("info", e.t.lit("appt.cal.q_dropped", e.queueName(w))))
+			return e.walkinsDocument(notice("info", e.t.lit("appt.cal.q_dropped", e.queueName(w))))
 		}
 	}
-	return e.dayDocument(e.today(), e.errNotice(errGone))
+	return e.walkinsDocument(e.errNotice(errGone))
 }
 
 // queueSeat turns a queued walk-in into a checked-in own walk-in on the chair
@@ -400,10 +400,10 @@ func (e *env) queueSeat(tk, reason string, withReason bool) (*Document, error) {
 		}
 		est := ests[i]
 		if !est.OK {
-			return e.dayDocument(e.today(), notice("warn", Key("appt.cal.q_no_chair")))
+			return e.walkinsDocument(notice("warn", Key("appt.cal.q_no_chair")))
 		}
 		if est.Start.After(ceilMinute(e.now)) {
-			return e.dayDocument(e.today(), notice("warn", e.t.lit("appt.cal.q_not_yet", e.whenText(est.Start), e.estNames(est))))
+			return e.walkinsDocument(notice("warn", e.t.lit("appt.cal.q_not_yet", e.whenText(est.Start), e.estNames(est))))
 		}
 		svc, _ := e.serviceBySKU(w.ServiceSKU)
 		draft := engine.Appointment{
@@ -422,16 +422,16 @@ func (e *env) queueSeat(tk, reason string, withReason bool) (*Document, error) {
 			// seated at all.
 			placed, names, ok, err := e.seatPlan(est, svc, &draft)
 			if err != nil {
-				return e.dayDocument(e.today(), e.errNotice(err))
+				return e.walkinsDocument(e.errNotice(err))
 			}
 			if !ok {
-				return e.dayDocument(e.today(), notice("warn", e.t.lit("appt.cal.q_place_busy", who)))
+				return e.walkinsDocument(notice("warn", e.t.lit("appt.cal.q_place_busy", who)))
 			}
 			draft, who = placed, names
 		}
 		walk, ev, err := engine.NewWalkIn(draft, e.op.ActorID(), e.now, e.deps.IDs)
 		if err != nil {
-			return e.dayDocument(e.today(), e.errNotice(err))
+			return e.walkinsDocument(e.errNotice(err))
 		}
 		from, to := est.Start, walk.End.Add(time.Duration(w.BufferMin)*time.Minute)
 		others, err := e.deps.Store.Bookings(from, to)
@@ -439,7 +439,7 @@ func (e *env) queueSeat(tk, reason string, withReason bool) (*Document, error) {
 			return nil, err
 		}
 		if _, err := engine.CheckConflict(walk, engineAppts(others), e.policy, nil, clockAt{e.now}, e.deps.IDs); err != nil {
-			return e.dayDocument(e.today(), e.errNotice(err))
+			return e.walkinsDocument(e.errNotice(err))
 		}
 		rules, err := e.slotRules(e.date(est.Start), "")
 		if err != nil {
@@ -454,20 +454,20 @@ func (e *env) queueSeat(tk, reason string, withReason bool) (*Document, error) {
 		case errors.Is(err, engine.ErrProtectedSlot), errors.Is(err, engine.ErrReasonRequired):
 			return e.seatReason(w, walk, rules), nil
 		case errors.Is(err, engine.ErrInvalid) && e.op.ActorID() == "":
-			return e.dayDocument(e.today(), e.errNotice(errActorRequired))
+			return e.walkinsDocument(e.errNotice(errActorRequired))
 		case err != nil:
-			return e.dayDocument(e.today(), e.errNotice(err))
+			return e.walkinsDocument(e.errNotice(err))
 		}
 		b := Booking{Appointment: walk, FirstName: w.FirstName}
 		if err := e.deps.Store.Commit(Change{Insert: &b, Events: append(pevs, ev), Dequeue: w.ID}); err != nil {
 			if errors.Is(err, engine.ErrConflict) { // another event took the chair since the check
-				return e.dayDocument(e.today(), e.errNotice(errSlotTaken))
+				return e.walkinsDocument(e.errNotice(errSlotTaken))
 			}
 			return nil, err
 		}
-		return e.dayDocument(e.date(est.Start), notice("info", e.t.lit("appt.cal.q_seated", e.queueName(w), who)))
+		return e.walkinsDocument(notice("info", e.t.lit("appt.cal.q_seated", e.queueName(w), who)))
 	}
-	return e.dayDocument(e.today(), e.errNotice(errGone))
+	return e.walkinsDocument(e.errNotice(errGone))
 }
 
 // seatReason asks for the reason to seat a walk-in into a kept time: which
@@ -482,7 +482,7 @@ func (e *env) seatReason(w Queued, walk engine.Appointment, rules engine.SlotRul
 		para(e.t.lit("appt.cal.q_kept_hint", e.wordS(labels.Person))),
 		form("seatwhy_"+tk, e.t.lit("appt.cal.q_seat", e.queueName(w)),
 			field("protected_reason", Key("appt.cal.protected_reason"), "text", true, nil, nil)),
-		button("day_"+compactDate(e.today()), Key("appt.cal.back"), "secondary"),
+		button("wl_show", Key("appt.cal.back"), "secondary"),
 	}}
 }
 

@@ -38,5 +38,7 @@ func main() {
 		Records:      app.HostRecords{},
 		ShopCurrency: hostview.ShopCurrency,
 		ShopName:     hostview.ShopName,
+		Users:        hostview.Users,
+		Customers:    hostview.CustomerNames,
 	}))
 }

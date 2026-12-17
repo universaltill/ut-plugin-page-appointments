@@ -207,7 +207,7 @@ func (e *env) callName(q []Queued, c Call) (string, bool) {
 func (e *env) queueCall(name string) (*Document, error) {
 	qc, ok := e.caller()
 	if !ok {
-		return e.dayDocument(e.today(), e.errNotice(engine.ErrInvalid))
+		return e.walkinsDocument(e.errNotice(engine.ErrInvalid))
 	}
 	q, err := e.orderedQueue()
 	if err != nil {
@@ -228,7 +228,7 @@ func (e *env) queueCall(name string) (*Document, error) {
 			}
 		}
 		if idx < 0 {
-			return e.dayDocument(e.today(), notice("info", Key("appt.cal.q_nobody_to_call")))
+			return e.walkinsDocument(notice("info", Key("appt.cal.q_nobody_to_call")))
 		}
 	default:
 		tk := name[strings.IndexByte(name, '_')+1:]
@@ -238,7 +238,7 @@ func (e *env) queueCall(name string) (*Document, error) {
 			}
 		}
 		if idx < 0 {
-			return e.dayDocument(e.today(), e.errNotice(errGone))
+			return e.walkinsDocument(e.errNotice(errGone))
 		}
 	}
 	w := q[idx]
@@ -247,7 +247,7 @@ func (e *env) queueCall(name string) (*Document, error) {
 		if err := qc.Skip(w.ID, w.Seq, e.now); err != nil {
 			return nil, err
 		}
-		return e.dayDocument(e.today(), notice("info", e.t.lit("appt.cal.q_skipped", lbl)))
+		return e.walkinsDocument(notice("info", e.t.lit("appt.cal.q_skipped", lbl)))
 	}
 	ests, err := e.estimates(q)
 	if err != nil {
@@ -261,9 +261,9 @@ func (e *env) queueCall(name string) (*Document, error) {
 		return nil, err
 	}
 	if res == "" {
-		return e.dayDocument(e.today(), notice("info", e.t.lit("appt.cal.q_called", lbl)))
+		return e.walkinsDocument(notice("info", e.t.lit("appt.cal.q_called", lbl)))
 	}
-	return e.dayDocument(e.today(), notice("info", e.t.lit("appt.cal.q_called_to", lbl, e.staffName(res))))
+	return e.walkinsDocument(notice("info", e.t.lit("appt.cal.q_called_to", lbl, e.staffName(res))))
 }
 
 // boardSnapshot builds the bounded board data (numbers and, per setting,

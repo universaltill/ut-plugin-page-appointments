@@ -56,7 +56,7 @@ func TestV2Admin_ServiceWithProcessingGapAndRoom(t *testing.T) {
 	}
 	// the list shows the gap and the need
 	b, _ = json.Marshal(view(t, h, admin.ViewServices, ""))
-	if !strings.Contains(string(b), "30+30+15") || !strings.Contains(string(b), "Room") {
+	if !strings.Contains(string(b), `"tint",75,5,30,"Everyone","Room"`) {
 		t.Fatalf("list: %s", b)
 	}
 	// a plain 0.4 service stays 0.4 (no segments, no requirements)

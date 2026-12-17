@@ -259,14 +259,13 @@ func TestWaitlist_AddValidatesAndRemove(t *testing.T) {
 	}
 }
 
-// A store without a waiting list: the page says so and the day page has no button.
+// A store without a waiting list: the page has the walk-in queue only.
 func TestWaitlist_StoreWithoutIt(t *testing.T) {
 	f := newFake(t)
 	doc := run(t, newDeps(f), Ask{View: ViewWaitlist, Locale: "en", Now: jan14(t, 9, 0)}).Document
-	has(t, doc, "not available")
-	day := run(t, newDeps(f), Ask{View: ViewDay, Locale: "en", Now: jan14(t, 9, 0)}).Document
-	if hasAction(day, "wl_show") {
-		t.Fatal("waitlist button without a waitlist store")
+	has(t, doc, "Walk-in queue")
+	if hasAction(doc, "wladd") {
+		t.Fatal("waiting-list form without a waiting-list store")
 	}
 }
 
@@ -386,7 +385,7 @@ func TestWaitlist_CancelSaysWhoIsOffered(t *testing.T) {
 	doc := run(t, d, ask("do_cancelc_a15", jan14(t, 10, 0), cashier, nil)).Document
 	has(t, doc, "done for")
 	has(t, doc, "The freed time is offered to Maya (waiting list): call them, then accept or decline on the Waiting list page.")
-	if !hasAction(doc, "wl_show") {
+	if !strings.Contains(mustJSON(doc), `"action":"wl_show"`) {
 		t.Fatal("no Waiting list button next to the offer")
 	}
 	// nobody fits the next cancel: no offer line

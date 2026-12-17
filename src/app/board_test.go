@@ -4,9 +4,7 @@ package app_test
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"os"
 	"strings"
 	"testing"
 
@@ -44,25 +42,12 @@ func TestBoardRoutesWithShopName(t *testing.T) {
 	}
 }
 
-// The manifest declares the board page entry with its own label key.
-func TestManifestDeclaresBoard(t *testing.T) {
-	b, err := os.ReadFile("../../manifest.json")
-	if err != nil {
-		t.Fatal(err)
+// The board is the Queue board section of the one Appointments page
+// (owner 2026-12-16): a customer screen opens /plugin/appointments?tab=board.
+func TestBoardIsASectionOfThePage(t *testing.T) {
+	r := newRig(t)
+	out := r.send(t, "ui.view.ask", map[string]any{"view": calendar.ViewDay, "locale": "en", "params": map[string]string{"tab": "board"}})
+	if !strings.Contains(out, `"title":{"key":"appointments.nav.board"}`) || !strings.Contains(out, `"current":true,"label":{"key":"appointments.nav.tab.board"}`) {
+		t.Fatalf("board section: %s", out)
 	}
-	var m struct {
-		Entries []struct{ Key, View, Route, Label string } `json:"entries"`
-	}
-	if err := json.Unmarshal(b, &m); err != nil {
-		t.Fatal(err)
-	}
-	for _, e := range m.Entries {
-		if e.View == calendar.ViewBoard {
-			if e.Route != "/plugin/appointments/board" || e.Label != "appointments.nav.board" {
-				t.Fatalf("%+v", e)
-			}
-			return
-		}
-	}
-	t.Fatal("no board entry")
 }
