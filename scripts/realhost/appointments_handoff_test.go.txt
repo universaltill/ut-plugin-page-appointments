@@ -16,6 +16,7 @@ package plugins
 //	APPT_ARTIFACT=... go test ./internal/plugins -run TestAppointmentsRealHost_7115
 
 import (
+	"context"
 	"encoding/json"
 	"regexp"
 	"strings"
@@ -29,7 +30,7 @@ func (h *apptEv) sendAt(ts time.Time, typ string, payload any) string {
 	h.t.Helper()
 	w := NewWasmRuntime(h.t.TempDir())
 	defer w.Close(h.ctx)
-	if err := w.load(h.id, "1.0.0", h.wasm); err != nil {
+	if err := w.load(context.Background(), h.id, "1.0.0", h.wasm); err != nil {
 		h.t.Fatalf("load: %v", err)
 	}
 	w.mu.Lock()

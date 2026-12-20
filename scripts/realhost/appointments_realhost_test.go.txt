@@ -146,7 +146,7 @@ func TestAppointmentsRealHost_7208(t *testing.T) {
 		t.Helper()
 		w := NewWasmRuntime(t.TempDir())
 		defer w.Close(ctx)
-		if err := w.load(id, seededVersion, wasm); err != nil {
+		if err := w.load(context.Background(), id, seededVersion, wasm); err != nil {
 			t.Fatalf("load: %v", err)
 		}
 		w.mu.Lock()

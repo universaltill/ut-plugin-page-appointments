@@ -107,7 +107,7 @@ func (h *apptEv) send(typ string, payload any) (string, error) {
 	h.t.Helper()
 	w := NewWasmRuntime(h.t.TempDir())
 	defer w.Close(h.ctx)
-	if err := w.load(h.id, "1.0.0", h.wasm); err != nil {
+	if err := w.load(context.Background(), h.id, "1.0.0", h.wasm); err != nil {
 		h.t.Fatalf("load: %v", err)
 	}
 	w.mu.Lock()
