@@ -112,3 +112,23 @@ func TestKioskSignIn_SeesTheBoardOnly(t *testing.T) {
 		t.Fatalf("cashier lost the calendar: %s", out)
 	}
 }
+
+// A satellite till "can only be a kiosk" (core till_role.go, ut-docs#4307),
+// and a replica draws the main till's calendar snapshot with first names:
+// the kiosk sign-in there is refused too (a replica has no board).
+func TestKioskSignIn_ReplicaSnapshotIsRefused(t *testing.T) {
+	r, h := snapRig(t, true)
+	asOf := r.now.Add(-5 * time.Minute).Format(time.RFC3339)
+	h.Snapshots["calendar"] = []byte(`{"v":1,"as_of":"` + asOf + `","zone":"Europe/London","from_utc":"2026-01-14T00:00:00Z","to_utc":"2026-01-17T00:00:00Z","truncated":false,
+	"resources":[{"id":"r1","kind":"staff","name":"Sam","colour":""}],
+	"appointments":[{"id":"a1","r":"r1","s":"2026-01-14T10:30:00Z","e":"2026-01-14T11:00:00Z","b":0,"st":"booked","w":false,"n":"Ann","svc":["Cut"]}]}`)
+	for _, p := range []map[string]string{nil, {"tab": "board"}} {
+		out := r.send(t, "ui.view.ask", map[string]any{"view": "appointments.day", "locale": "en", "operator": kiosk, "params": p})
+		if strings.Contains(out, "Ann") || !strings.Contains(out, notAllowed) {
+			t.Errorf("kiosk on a replica %v: %s", p, out)
+		}
+	}
+	if out := r.send(t, "ui.view.ask", map[string]any{"view": "appointments.day", "locale": "en", "operator": cash}); !strings.Contains(out, "Ann") {
+		t.Fatalf("cashier on a replica lost the snapshot: %s", out)
+	}
+}
