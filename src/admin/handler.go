@@ -465,23 +465,21 @@ func (h *Handler) saveSettings(ctx context.Context, f formValues) error {
 		cur.BoardNames = v
 	}
 	// engine v2 fields (0.6.0); an older form without them keeps the stored
-	// values
-	if _, ok := f.m["online_lead_min"]; ok {
-		for _, p := range []struct {
-			field string
-			dst   *int
-		}{
-			{"online_lead_min", &cur.Online.LeadMin}, {"online_horizon_days", &cur.Online.HorizonDays},
-			{"board_refresh_s", &cur.BoardRefreshS}, {"offer_ttl_min", &cur.OfferTTLMin},
-		} {
-			n, err := f.intv(p.field)
-			if err != nil {
-				return err
-			}
-			*p.dst = n
+	// values. The online rules are not on the form and never read from a
+	// post until online booking is wired (review 2026-12-20 S12): the stored
+	// values stay.
+	for _, p := range []struct {
+		field string
+		dst   *int
+	}{{"board_refresh_s", &cur.BoardRefreshS}, {"offer_ttl_min", &cur.OfferTTLMin}} {
+		if _, ok := f.m[p.field]; !ok {
+			continue
 		}
-		cur.Online.AutoConfirm = f.flag("online_auto_confirm")
-		cur.Online.NewPersonsOnline = f.flag("online_new_persons")
+		n, err := f.intv(p.field)
+		if err != nil {
+			return err
+		}
+		*p.dst = n
 	}
 	return h.Repo.SaveSettings(ctx, cur)
 }

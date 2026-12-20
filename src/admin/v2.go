@@ -170,8 +170,21 @@ func (h *Handler) saveType(ctx context.Context, f formValues) error {
 	if err != nil {
 		return err
 	}
+	// "Bookable online" is not on the form until online booking is wired
+	// (review 2026-12-20 S12): a save keeps the type's stored flag, a new
+	// type is not online, a posted flag is ignored.
+	online := false
+	ts, err := h.Repo.Types(ctx)
+	if err != nil {
+		return err
+	}
+	for _, t := range ts {
+		if t.Code == f.str("code") {
+			online = t.Online
+		}
+	}
 	return h.Repo.SaveType(ctx, store.TypeRecord{AppointmentType: engine.AppointmentType{
-		Code: f.str("code"), Name: f.str("name"), DurationMin: dur, Online: f.flag("online")}, Active: f.flag("active")})
+		Code: f.str("code"), Name: f.str("name"), DurationMin: dur, Online: online}, Active: f.flag("active")})
 }
 
 func (h *Handler) addBlock(ctx context.Context, f formValues) error {
@@ -264,12 +277,11 @@ func (h *Handler) typesDoc(ctx context.Context, locale string) (Document, error)
 		for i, t := range ts {
 			typeName[t.Code] = t.Name
 			rows[i] = []any{t.Code, t.Name, t.DurationMin,
-				cell(locale, yesNo(t.Online, "appointments.admin.types.yes", "appointments.admin.types.no")),
 				cell(locale, yesNo(t.Active, "appointments.admin.resources.status.active", "appointments.admin.resources.status.inactive"))}
 		}
 		cs = append(cs, table([]Column{
 			{K("appointments.admin.types.col.code"), "text"}, {K("appointments.admin.types.col.name"), "text"},
-			{K("appointments.admin.types.col.duration"), "number"}, {K("appointments.admin.types.col.online"), "text"},
+			{K("appointments.admin.types.col.duration"), "number"},
 			{K("appointments.admin.types.col.status"), "text"},
 		}, rows))
 	}
@@ -277,7 +289,6 @@ func (h *Handler) typesDoc(ctx context.Context, locale string) (Document, error)
 		Field{Name: "code", Label: K("appointments.admin.types.field.code"), Kind: "text", Required: true},
 		Field{Name: "name", Label: K("appointments.admin.types.field.name"), Kind: "text", Required: true},
 		Field{Name: "duration_min", Label: K("appointments.admin.types.field.duration"), Kind: "number", Value: "0"},
-		Field{Name: "online", Label: K("appointments.admin.types.field.online"), Kind: "toggle", Value: false},
 		Field{Name: "active", Label: K("appointments.admin.types.field.active"), Kind: "toggle", Value: true},
 	))
 	cs = append(cs, heading("appointments.admin.blocks.title"), paragraph("appointments.admin.blocks.intro"))

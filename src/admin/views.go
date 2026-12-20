@@ -261,7 +261,6 @@ func (h *Handler) settingsDoc(ctx context.Context) (Document, error) {
 		paragraph("appointments.admin.settings.privacy"),
 		paragraph("appointments.admin.settings.checkout_handoff_help"),
 		paragraph("appointments.admin.settings.display_help"),
-		paragraph("appointments.admin.settings.v2_help"),
 		form(ActSaveSettings, "appointments.admin.save",
 			Field{Name: "slot_step_min", Label: K("appointments.admin.settings.field.slot_step"), Kind: "select", Options: opts, Value: num(s.SlotStepMin)},
 			Field{Name: "no_show_grace_min", Label: K("appointments.admin.settings.field.no_show_grace"), Kind: "number", Required: true, Value: num(s.NoShowGraceMin)},
@@ -276,10 +275,8 @@ func (h *Handler) settingsDoc(ctx context.Context) (Document, error) {
 			Field{Name: "board_names", Label: K("appointments.admin.settings.field.board_names"), Kind: "select", Options: names, Value: s.BoardNames},
 			Field{Name: "board_refresh_s", Label: K("appointments.admin.settings.field.board_refresh"), Kind: "number", Required: true, Value: num(s.BoardRefreshS)},
 			Field{Name: "offer_ttl_min", Label: K("appointments.admin.settings.field.offer_ttl"), Kind: "number", Required: true, Value: num(s.OfferTTLMin)},
-			Field{Name: "online_lead_min", Label: K("appointments.admin.settings.field.online_lead"), Kind: "number", Required: true, Value: num(s.Online.LeadMin)},
-			Field{Name: "online_horizon_days", Label: K("appointments.admin.settings.field.online_horizon"), Kind: "number", Required: true, Value: num(s.Online.HorizonDays)},
-			Field{Name: "online_auto_confirm", Label: K("appointments.admin.settings.field.online_auto_confirm"), Kind: "toggle", Value: s.Online.AutoConfirm},
-			Field{Name: "online_new_persons", Label: K("appointments.admin.settings.field.online_new_persons"), Kind: "toggle", Value: s.Online.NewPersonsOnline},
+			// The online rules (s.Online) are not shown until online booking is
+			// wired (review 2026-12-20 S12); the stored values stay.
 		),
 	), nil
 }
