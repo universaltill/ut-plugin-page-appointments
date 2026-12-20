@@ -68,7 +68,24 @@ func pickSection(p *askPayload) *section {
 // sign-in linked to one person has the calendar only (owner rule,
 // 2026-12-16): no waiting list, no queue board. nil is the calendar.
 func allowed(sec *section, mgr, linked bool) bool {
+	return allowedAs(sec, mgr, linked, false)
+}
+
+// kioskUserID is core's self-order kiosk sign-in (universal-till migration
+// 001 seeds user "kiosk", role cashier; a customer screen runs under it).
+// The operator of a ui.* ask is the signed-in session (core
+// pluginOperator), so the id is what the plugin sees.
+const kioskUserID = "kiosk"
+
+func isKiosk(op *calendar.Operator) bool { return op != nil && op.UserID == kioskUserID }
+
+// allowedAs is allowed for one sign-in: the kiosk / customer-screen sign-in
+// has the queue board only (review 2026-12-20 P5), never the calendar, a
+// till popup or any other section, by URL or by a posted action.
+func allowedAs(sec *section, mgr, linked, kiosk bool) bool {
 	switch {
+	case kiosk:
+		return sec != nil && sec.view == calendar.ViewBoard
 	case sec == nil:
 		return true
 	case linked:
@@ -113,12 +130,20 @@ func sectionOf(p askPayload) *section {
 // the way back to the calendar, nothing of the section itself.
 func refusal(sec *section) any {
 	k := "appointments.nav.not_allowed"
-	if sec.manager {
+	if sec != nil && sec.manager {
 		k = "appointments.admin.error.forbidden"
 	}
 	return map[string]any{"document": map[string]any{"version": 1, "title": key("appointments.nav.appointments"), "components": []any{
 		map[string]any{"type": "notice", "level": "error", "text": key(k)},
 		map[string]any{"type": "button", "action": "today", "label": key("appointments.nav.tab.calendar"), "style": "secondary"},
+	}}}
+}
+
+// kioskRefusal is the kiosk sign-in's answer to anything but the board: a
+// plain notice, no way into the calendar.
+func kioskRefusal() any {
+	return map[string]any{"document": map[string]any{"version": 1, "title": key("appointments.nav.appointments"), "components": []any{
+		map[string]any{"type": "notice", "level": "error", "text": key("appointments.nav.not_allowed")},
 	}}}
 }
 

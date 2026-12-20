@@ -170,14 +170,19 @@ func handle(d Deps, ev plugin.Event) (any, error) {
 	if sec != nil {
 		guard = sec
 	}
-	if !allowed(guard, p.Operator.IsManager(), linked) {
+	kiosk := isKiosk(p.Operator)
+	if !allowedAs(guard, p.Operator.IsManager(), linked, kiosk) {
+		if kiosk {
+			return kioskRefusal(), nil
+		}
 		return refusal(guard), nil
 	}
 	ans, err := answer(ctx, d, repo, proc, ev, p, ids, now)
 	if err != nil || !onPage {
 		return ans, err
 	}
-	return decorate(ans, sec, p.Operator, linked)
+	// the kiosk's board has no section navigation (nothing else to open)
+	return decorate(ans, sec, p.Operator, linked || kiosk)
 }
 
 // answer asks the calendar or the admin pages.
