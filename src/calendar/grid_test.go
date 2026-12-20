@@ -178,6 +178,15 @@ func TestGrid_ClockChangeDays(t *testing.T) {
 	if ls := marks(m); m.Minutes != 300 || len(ls) != 6 || ls[1] != "01:00 BST" || ls[2] != "01:00 GMT" {
 		t.Fatalf("autumn %d min marks %v", m.Minutes, ls)
 	}
+	// the next year's UK changes (review 2026-12-20 nit)
+	m = buildGridModel(london(t), []gridCol{{date: engine.Date{Y: 2027, M: time.March, D: 28}, people: []Staff{night}, perPerson: true}}, nil, nil, 60, jan14(t, 7, 0))
+	if ls := marks(m); m.Minutes != 180 || len(ls) != 4 || ls[1] != "02:00" {
+		t.Fatalf("spring 2027 %d min marks %v", m.Minutes, ls)
+	}
+	m = buildGridModel(london(t), []gridCol{{date: engine.Date{Y: 2027, M: time.October, D: 31}, people: []Staff{night}, perPerson: true}}, nil, nil, 60, jan14(t, 7, 0))
+	if ls := marks(m); m.Minutes != 300 || len(ls) != 6 || ls[1] != "01:00 BST" || ls[2] != "01:00 GMT" {
+		t.Fatalf("autumn 2027 %d min marks %v", m.Minutes, ls)
+	}
 }
 
 func TestWeek_StartsMondayAndCountsDays(t *testing.T) {

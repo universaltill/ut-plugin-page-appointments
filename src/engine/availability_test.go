@@ -106,6 +106,11 @@ func TestAvailability_TimeOff(t *testing.T) {
 func TestAvailability_DSTSpringGap(t *testing.T) {
 	loc := london(t)
 	r := Resource{ID: "r1", Active: true, WorkingHours: map[time.Weekday][]Window{time.Sunday: {{30, 240}}}}
+	// 2027's spring change has the same shape (review 2026-12-20 nit)
+	s27, err := Availability(loc, Date{2027, time.March, 28}, r, req(15, 0), nil, DefaultPolicy(), time.Date(2027, 3, 27, 12, 0, 0, 0, time.UTC))
+	if err != nil || len(s27) != 10 || s27[0].Start != time.Date(2027, 3, 28, 0, 30, 0, 0, time.UTC) || s27[9].Start != time.Date(2027, 3, 28, 2, 45, 0, 0, time.UTC) {
+		t.Fatalf("2027-03-28: %d slots %v", len(s27), err)
+	}
 	d := Date{2026, time.March, 29}
 	now := time.Date(2026, 3, 28, 12, 0, 0, 0, time.UTC)
 	s, err := Availability(loc, d, r, req(15, 0), nil, DefaultPolicy(), now)
@@ -143,6 +148,11 @@ func TestAvailability_DSTSpringGap(t *testing.T) {
 func TestAvailability_DSTAutumnRepeat(t *testing.T) {
 	loc := london(t)
 	r := Resource{ID: "r1", Active: true, WorkingHours: map[time.Weekday][]Window{time.Sunday: {{30, 180}}}}
+	// 2027's autumn change has the same shape (review 2026-12-20 nit)
+	s27, err := Availability(loc, Date{2027, time.October, 31}, r, req(15, 0), nil, DefaultPolicy(), time.Date(2027, 10, 30, 12, 0, 0, 0, time.UTC))
+	if err != nil || len(s27) != 14 || s27[0].Start != time.Date(2027, 10, 30, 23, 30, 0, 0, time.UTC) || s27[13].Start != time.Date(2027, 10, 31, 2, 45, 0, 0, time.UTC) {
+		t.Fatalf("2027-10-31: %d slots %v", len(s27), err)
+	}
 	d := Date{2026, time.October, 25}
 	now := time.Date(2026, 10, 24, 12, 0, 0, 0, time.UTC)
 	s, err := Availability(loc, d, r, req(15, 0), nil, DefaultPolicy(), now)
@@ -171,7 +181,7 @@ func TestAvailability_DSTAutumnRepeat(t *testing.T) {
 
 func TestAvailability_DSTNormalDay(t *testing.T) {
 	loc := london(t)
-	for _, d := range []Date{{2026, time.March, 29}, {2026, time.October, 25}} {
+	for _, d := range []Date{{2026, time.March, 29}, {2026, time.October, 25}, {2027, time.March, 28}, {2027, time.October, 31}} {
 		r := res("r1", 540, 1020)
 		now := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
 		s, err := Availability(loc, d, r, req(15, 0), nil, DefaultPolicy(), now)

@@ -339,6 +339,10 @@ func TestVisit_UKDSTDays(t *testing.T) {
 		{Date{2026, time.March, 29}, 9, time.Date(2026, 3, 29, 0, 0, 0, 0, time.UTC), time.Date(2026, 3, 29, 2, 0, 0, 0, time.UTC)},
 		// 2026-10-25: 00:00 BST to 04:00 GMT is 5 hours: starts 23:00Z..03:00Z.
 		{Date{2026, time.October, 25}, 17, time.Date(2026, 10, 24, 23, 0, 0, 0, time.UTC), time.Date(2026, 10, 25, 3, 0, 0, 0, time.UTC)},
+		// the next year's UK changes (review 2026-12-20 nit): 2027-03-28 and
+		// 2027-10-31, the same shapes.
+		{Date{2027, time.March, 28}, 9, time.Date(2027, 3, 28, 0, 0, 0, 0, time.UTC), time.Date(2027, 3, 28, 2, 0, 0, 0, time.UTC)},
+		{Date{2027, time.October, 31}, 17, time.Date(2027, 10, 30, 23, 0, 0, 0, time.UTC), time.Date(2027, 10, 31, 3, 0, 0, 0, time.UTC)},
 	}
 	for _, c := range cases {
 		ss, err := VisitAvailability(london(t), c.day, rs, rq, nil, "", SlotRules{}, DefaultPolicy(), time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))

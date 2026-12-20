@@ -132,3 +132,23 @@ func TestKioskSignIn_ReplicaSnapshotIsRefused(t *testing.T) {
 		t.Fatalf("cashier on a replica lost the snapshot: %s", out)
 	}
 }
+
+// Review 2026-12-20 nit: a forged Mark as paid already by a non-manager,
+// through the whole router (sections, panel, calendar), is refused and
+// writes nothing; the manager's goes through.
+func TestForgedMarkPaid_ByCashierIsRefused(t *testing.T) {
+	r, repo := kioskRig(t)
+	for _, a := range []string{"markpaid_a1", "k_markpaid_a1"} {
+		out := r.send(t, "ui.action.ask", map[string]any{"view": "appointments.day", "action": a, "locale": "en", "operator": cash})
+		if !strings.Contains(out, "appt.cal.err.manager_required") {
+			t.Errorf("cashier %s: %s", a, out)
+		}
+	}
+	if b, err := repo.Get(context.Background(), "a1"); err != nil || b.State != engine.Booked {
+		t.Fatalf("a cashier's forged post moved the visit to %v (%v)", b.State, err)
+	}
+	r.send(t, "ui.action.ask", map[string]any{"view": "appointments.day", "action": "k_markpaid_a1", "locale": "en", "operator": mgr})
+	if b, _ := repo.Get(context.Background(), "a1"); b.State != engine.Completed || b.SaleRef != "" {
+		t.Fatalf("manager mark paid: %v %q", b.State, b.SaleRef)
+	}
+}
