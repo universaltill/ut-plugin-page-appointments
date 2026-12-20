@@ -125,24 +125,36 @@ func TestV2Admin_TypesAndProtectedTimes(t *testing.T) {
 	}
 }
 
-func TestV2Admin_OnlineBoardAndOfferSettings(t *testing.T) {
+// Review 2026-12-20 S12: online booking is not wired, so its settings (lead
+// time, horizon, auto-confirm, new persons online) and a type's "Bookable
+// online" are not shown; a save never touches the stored values. The board
+// refresh and the offer time stay.
+func TestV2Admin_BoardAndOfferSettings_OnlineHidden(t *testing.T) {
 	h, repo := newHandler(t)
+	stored, _ := repo.Settings(ctx)
+	stored.Online = engine.OnlineRules{LeadMin: 120, HorizonDays: 30, AutoConfirm: true, NewPersonsOnline: true}
+	if err := repo.SaveSettings(ctx, stored); err != nil {
+		t.Fatal(err)
+	}
 	b, _ := json.Marshal(view(t, h, admin.ViewSettings, ""))
-	for _, f := range []string{"online_lead_min", "online_horizon_days", "online_auto_confirm", "online_new_persons", "board_refresh_s", "offer_ttl_min"} {
+	for _, f := range []string{"board_refresh_s", "offer_ttl_min"} {
 		if !strings.Contains(string(b), `"name":"`+f+`"`) {
 			t.Fatalf("settings form lacks %s", f)
 		}
 	}
+	for _, f := range []string{"online_lead_min", "online_horizon_days", "online_auto_confirm", "online_new_persons", "settings.v2_help", "field.online"} {
+		if strings.Contains(string(b), f) {
+			t.Errorf("settings page shows the unwired online setting %s: %s", f, b)
+		}
+	}
 	form := map[string]any{"slot_step_min": "15", "no_show_grace_min": "15", "late_cancel_hours": "24", "overrun_min": "10",
-		"retention_days": "90", "shop_zone": "Europe/London", "currency": "GBP",
-		"online_lead_min": "120", "online_horizon_days": "30", "online_auto_confirm": true, "online_new_persons": false,
-		"board_refresh_s": "10", "offer_ttl_min": "30"}
+		"retention_days": "90", "shop_zone": "Europe/London", "currency": "GBP", "board_refresh_s": "10", "offer_ttl_min": "30"}
 	wantNotice(t, act(t, h, admin.ViewSettings, admin.ActSaveSettings, form), "info", "appointments.admin.saved")
 	s, _ := repo.Settings(ctx)
-	if s.Online != (engine.OnlineRules{LeadMin: 120, HorizonDays: 30, AutoConfirm: true, NewPersonsOnline: false}) || s.BoardRefreshS != 10 || s.OfferTTLMin != 30 {
-		t.Fatalf("%+v", s)
+	if s.Online != stored.Online || s.BoardRefreshS != 10 || s.OfferTTLMin != 30 {
+		t.Fatalf("save without the online fields: %+v", s)
 	}
-	for _, bad := range []map[string]any{{"board_refresh_s": "2"}, {"board_refresh_s": "61"}, {"offer_ttl_min": "0"}, {"online_horizon_days": "-1"}} {
+	for _, bad := range []map[string]any{{"board_refresh_s": "2"}, {"board_refresh_s": "61"}, {"offer_ttl_min": "0"}} {
 		f := map[string]any{}
 		for k, v := range form {
 			f[k] = v
@@ -155,13 +167,43 @@ func TestV2Admin_OnlineBoardAndOfferSettings(t *testing.T) {
 			t.Fatalf("%v accepted", bad)
 		}
 	}
-	// an older form without the new fields keeps them
-	for _, k := range []string{"online_lead_min", "online_horizon_days", "online_auto_confirm", "online_new_persons", "board_refresh_s", "offer_ttl_min"} {
-		delete(form, k)
+	// a forged post of the hidden fields changes nothing
+	forged := map[string]any{"online_lead_min": "5", "online_horizon_days": "1", "online_auto_confirm": false, "online_new_persons": false}
+	for k, v := range form {
+		forged[k] = v
 	}
+	wantNotice(t, act(t, h, admin.ViewSettings, admin.ActSaveSettings, forged), "info", "appointments.admin.saved")
+	if s2, _ := repo.Settings(ctx); s2.Online != stored.Online {
+		t.Fatalf("hidden online settings changed: %+v", s2.Online)
+	}
+	// an older form without the board/offer fields keeps them
+	delete(form, "board_refresh_s")
+	delete(form, "offer_ttl_min")
 	wantNotice(t, act(t, h, admin.ViewSettings, admin.ActSaveSettings, form), "info", "appointments.admin.saved")
 	if s2, _ := repo.Settings(ctx); s2 != s {
 		t.Fatalf("an older form reset the v2 settings: %+v", s2)
+	}
+
+	// appointment types: no "Bookable online" field or column; a save keeps
+	// the stored flag
+	if err := repo.SaveType(ctx, store.TypeRecord{AppointmentType: engine.AppointmentType{Code: "new", Name: "New", Online: true}, Active: true}); err != nil {
+		t.Fatal(err)
+	}
+	tb, _ := json.Marshal(view(t, h, admin.ViewTypes, ""))
+	for _, f := range []string{`"name":"online"`, "types.col.online", "types.field.online"} {
+		if strings.Contains(string(tb), f) {
+			t.Errorf("types page shows %s: %s", f, tb)
+		}
+	}
+	wantNotice(t, act(t, h, admin.ViewTypes, admin.ActSaveType, map[string]any{"code": "new", "name": "New client", "duration_min": "20", "active": true}), "info", "appointments.admin.saved")
+	wantNotice(t, act(t, h, admin.ViewTypes, admin.ActSaveType, map[string]any{"code": "walk", "name": "Walk", "duration_min": "10", "online": true, "active": true}), "info", "appointments.admin.saved")
+	ts, _ := repo.Types(ctx)
+	got := map[string]bool{}
+	for _, t := range ts {
+		got[t.Code] = t.Online
+	}
+	if !got["new"] || got["walk"] || len(ts) != 2 {
+		t.Fatalf("types after save: %+v (stored online flag must stay; a forged one is not taken)", ts)
 	}
 }
 
