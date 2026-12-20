@@ -1,7 +1,8 @@
 # ut-plugin-page-appointments — rules
 
 `page`-type plugin for Universal Till: own appointment calendar (ADR-0221,
-Proposed). ADRs are binding: ADR-0001 (runtime wasm), ADR-0002 (type
+Accepted 2026-11-28 for the own-calendar parts; the provider-calendar parts
+wait for ADR-0201). ADRs are binding: ADR-0001 (runtime wasm), ADR-0002 (type
 taxonomy), ADR-0009 (repo naming), ADR-0086 (the main till is the sole
 writer). Manifest contract: ut-docs `reference/plugin-manifest.md`.
 
@@ -45,6 +46,9 @@ writer). Manifest contract: ut-docs `reference/plugin-manifest.md`.
   it, posted actions carry `z<code>_`, and a slim navigation toolbar heads
   each one by role (linked staff: calendar only; managers: Services, Team,
   Settings too). A customer screen opens the board at `?tab=board`.
+  The self-order kiosk / customer-screen sign-in (core user id `kiosk`)
+  gets the queue board only, by URL or by a posted action, and nothing on a
+  replica (`allowedAs`, `kioskRefusal`; review 2026-12-20 P5).
   Sign-in links (migration 0007, `calendar.StaffLinker`, `src/calendar/links.go`):
   a manager links a person to a till sign-in from `users.list.v1` (view:users;
   never the `kiosk` sign-in); a linked non-manager sees only that person's
@@ -96,6 +100,20 @@ writer). Manifest contract: ut-docs `reference/plugin-manifest.md`.
   `sale_type` `sale` completes a visit (fail closed). The page entry `till`
   is `config.overlay_only` (ut-docs#7487): no menu tile, reached only by the
   sale-screen button `open-today`.
+- 0.5.0 additions: engine v2 schema (migration 0005: resource kinds,
+  segments, types, protected times, waiting list, extension fields; 0006
+  service needs a person), sign-in links (0007), booking customers (0008,
+  `customers:pick`: core's opaque customer id only, first names read live
+  through `customers_names`). `customer.erased` blanks the first name on
+  every row of each linked booking's chain and on that customer's
+  waiting-list rows, then drops the links (`store.ForgetCustomer`).
+  Online booking is not wired: its settings (online lead, horizon,
+  auto-confirm, new persons, a type's "Bookable online") are kept in the
+  store but not shown or read from a post. `min_pos_version` is 0.43.0, the
+  first till with `time_grid`, `month_grid`, `resize_action` and
+  `customers_names` (`validate.sh` checks it; core does not enforce it at
+  install today). The shop zone stays a setting (default Europe/London):
+  `shop.context.v2` carries no time zone.
 - `src/main.go` — WASI command (`//go:build wasip1`); only plugs the real host
   functions into `app`. Imports `time/tzdata` (a wasip1 guest has no zoneinfo).
 
@@ -127,7 +145,11 @@ only; it is not the test runner.
 repo; not part of verify.sh).
 
 ## Release
-No release workflow and no tag until the owner accepts ADR-0221; the first
-release slice adds `release.yml`, `auto-tag-release.yml` and the version-bump
-guard. Never publish by hand. Commits: author is the developer; AI agents go
-in a `Co-Authored-By:` trailer only.
+Merging a new `manifest.json` version to main releases it:
+`auto-tag-release.yml` tags `vX.Y.Z` and dispatches `release.yml`, which
+packages, publishes to the marketplace and auto-approves (repo variable
+`AUTO_APPROVE`); `approve.yml` re-approves an uploaded release by hand (owner
+lane only, after comparing its permissions with the last approved one). So a
+merge to main ships to every shop: run `scripts/verify.sh` and
+`scripts/realhost.sh` first. Never publish or tag by hand. Commits: author is
+the developer; AI agents go in a `Co-Authored-By:` trailer only.
