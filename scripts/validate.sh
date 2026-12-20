@@ -24,6 +24,12 @@ if m.get("runtime") == "wasm":
     if not ep.endswith(".wasm"): errs.append("wasm runtime needs a .wasm entrypoint")
     elif not os.path.isfile(ep): errs.append(f"module not found: {ep} (run scripts/build.sh)")
 if m.get("device_arch") != "any": errs.append("device_arch must be 'any'")
+# min_pos_version: the first till with time_grid, month_grid, resize_action and
+# customers_names (universal-till v0.43.0, review S14); core compares parts
+# numerically.
+mpv = m.get("min_pos_version", "")
+if not re.match(r'^\d+\.\d+\.\d+$', mpv) or tuple(int(x) for x in mpv.split(".")) < (0, 43, 0):
+    errs.append("min_pos_version must be a version >= 0.43.0 (the till parts this plugin draws)")
 if m.get("canonical_type") != "page": errs.append("canonical_type must be 'page'")
 want = ["events:receive", "ui:page", "db:own", "schedule", "view:sales", "view:inventory", "view:shop", "view:users", "records:sync", "customers:pick"]  # view:users: sign-in links (0.5.0+); customers:pick: booking customers (0.5.0+)
 if sorted(m.get("permissions", [])) != sorted(want): errs.append(f"permissions must be exactly {want}")
