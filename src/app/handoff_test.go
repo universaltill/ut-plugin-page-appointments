@@ -282,3 +282,27 @@ func TestSaleCompleted_CashierIsTheActor(t *testing.T) {
 		t.Fatalf("last event %+v", last)
 	}
 }
+
+// Review 2026-12-20 S14: min_pos_version is the first till release with
+// every host part this plugin uses: core's time_grid (block_action,
+// select_action, light_spans, scroll_to), month_grid, resize_action, the
+// suggestions set_customer effect, the customer field and customers:pick
+// with the customers_names host function all arrive in universal-till
+// v0.43.0 (commit eb66d7005, `git tag --contains` -> v0.43.0; v0.42.0 has
+// none of them); users.list.v1 is older (v0.31.5). Core compares the parts
+// numerically (internal/plugins/update_checker.go compareVersions).
+func TestManifestMinPOSVersion(t *testing.T) {
+	b, err := os.ReadFile("../../manifest.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m struct {
+		MinPOS string `json:"min_pos_version"`
+	}
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatal(err)
+	}
+	if m.MinPOS != "0.43.0" {
+		t.Fatalf("min_pos_version %q, want 0.43.0 (the first till with time_grid, month_grid, resize_action and customers_names)", m.MinPOS)
+	}
+}
