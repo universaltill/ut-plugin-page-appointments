@@ -308,6 +308,15 @@ func (d *DB) Exec(_ context.Context, q string, a ...any) (int64, error) {
 			"linked_by": asStr(a[3]), "linked_at": asInt(a[4]), "until_utc": asInt(a[5])}, "appointment_id")
 	case store.SQLDeleteCustomerLink:
 		return d.del("appointment_customer", func(o rec) bool { return o["appointment_id"] == a[0] }), nil
+	case store.SQLForgetWaitPerson:
+		n := int64(0)
+		for _, w := range d.tables["waitlist"] {
+			if w["person_ref"] == a[0] {
+				w["first_name"], w["person_ref"] = "", ""
+				n++
+			}
+		}
+		return n, nil
 	case store.SQLDeleteCustomerLinksOf:
 		return d.del("appointment_customer", func(o rec) bool { return o["customer_ref"] == a[0] }), nil
 	case store.SQLPurgeCustomerLinks:
@@ -550,6 +559,18 @@ func (d *DB) Query(_ context.Context, q string, a ...any) ([]byte, error) {
 			}
 		}
 		rows = project(sorted(m, sortKeys("seq", "id")), "id", "seq", "arrived_utc", "first_name", "service_sku", "duration_min", "buffer_min", "resource_ids")
+	case store.SQLCustomerLinkIDsOf:
+		var m []rec
+		for _, r := range d.tables["appointment_customer"] {
+			if r["customer_ref"] == a[0] && r["appointment_id"].(string) > asStr(a[1]) {
+				m = append(m, r)
+			}
+		}
+		m = project(sorted(m, sortKeys("appointment_id")), "appointment_id")
+		if lim := int(asInt(a[2])); len(m) > lim {
+			m = m[:lim]
+		}
+		rows = m
 	case store.SQLCustomerLinksFor:
 		var ids []string
 		if err := json.Unmarshal([]byte(asStr(a[0])), &ids); err != nil {

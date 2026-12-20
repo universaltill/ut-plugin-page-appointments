@@ -139,7 +139,11 @@ const (
 	SQLCustomerLinksFor      = `SELECT appointment_id, customer_ref, source FROM appointment_customer WHERE appointment_id IN (SELECT value FROM json_each(?1)) ORDER BY appointment_id`
 	SQLDeleteCustomerLink    = `DELETE FROM appointment_customer WHERE appointment_id = ?1`
 	SQLDeleteCustomerLinksOf = `DELETE FROM appointment_customer WHERE customer_ref = ?1`
-	SQLPurgeCustomerLinks    = `DELETE FROM appointment_customer WHERE until_utc < ?1`
+	// customer.erased (review S13): the linked bookings, a page at a time,
+	// and that customer's waiting-list rows lose the first name and the ref.
+	SQLCustomerLinkIDsOf  = `SELECT appointment_id FROM appointment_customer WHERE customer_ref = ?1 AND appointment_id > ?2 ORDER BY appointment_id LIMIT ?3`
+	SQLForgetWaitPerson   = `UPDATE waitlist SET first_name = '', person_ref = '' WHERE person_ref = ?1`
+	SQLPurgeCustomerLinks = `DELETE FROM appointment_customer WHERE until_utc < ?1`
 
 	// ---- engine v2 slot rules and waitlist (migration 0005) --------------
 

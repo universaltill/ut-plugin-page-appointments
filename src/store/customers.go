@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"regexp"
 	"time"
 )
@@ -81,11 +82,44 @@ func (r *Repository) UnlinkCustomer(ctx context.Context, appointmentID string) e
 	return err
 }
 
-// ForgetCustomer removes every link to a customer core erased
-// (customer.erased): the bookings stay, anonymous.
+// ForgetCustomer handles a customer core erased (customer.erased; review
+// 2026-12-20 S13, owner decision): the first name on every row of each
+// linked booking's chain is blanked (a purge event with reason erasure, no
+// actor), then that customer's waiting-list rows lose the first name and the
+// ref, then the links go. Names first, links last: a crash in between leaves
+// the links, so the host's retry finds the rest. The bookings stay,
+// anonymous. It returns the number of links removed.
 func (r *Repository) ForgetCustomer(ctx context.Context, customerRef string) (int64, error) {
 	if !ValidCustomerRef(customerRef) {
 		return 0, ErrInvalidInput
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	after := ""
+	for {
+		rows, err := query(ctx, r.db, SQLCustomerLinkIDsOf, customerRef, after, r.page())
+		if err != nil {
+			return 0, err
+		}
+		for _, w := range rows {
+			after = w.str("appointment_id")
+			head, all, err := r.chainOf(ctx, after)
+			if errors.Is(err, ErrNotFound) {
+				continue // a link whose booking is gone: only the link goes
+			}
+			if err != nil {
+				return 0, err
+			}
+			if _, err := r.blank(ctx, head.id, namedIDs(all), head.state, "", ReasonErasure); err != nil {
+				return 0, err
+			}
+		}
+		if len(rows) < r.page() {
+			break
+		}
+	}
+	if _, err := r.db.Exec(ctx, SQLForgetWaitPerson, customerRef); err != nil {
+		return 0, err
 	}
 	return r.db.Exec(ctx, SQLDeleteCustomerLinksOf, customerRef)
 }
