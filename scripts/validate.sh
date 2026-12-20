@@ -25,10 +25,10 @@ if m.get("runtime") == "wasm":
     elif not os.path.isfile(ep): errs.append(f"module not found: {ep} (run scripts/build.sh)")
 if m.get("device_arch") != "any": errs.append("device_arch must be 'any'")
 if m.get("canonical_type") != "page": errs.append("canonical_type must be 'page'")
-want = ["events:receive", "ui:page", "db:own", "schedule", "view:sales", "view:inventory", "view:shop", "records:sync"]
+want = ["events:receive", "ui:page", "db:own", "schedule", "view:sales", "view:inventory", "view:shop", "view:users", "records:sync", "customers:pick"]  # view:users: sign-in links (0.5.0+); customers:pick: booking customers (0.5.0+)
 if sorted(m.get("permissions", [])) != sorted(want): errs.append(f"permissions must be exactly {want}")
 if any(str(p).startswith("net:") for p in m.get("permissions", [])): errs.append("no net:* permission")
-if sorted(m.get("views_used", [])) != ["catalog.items.v1", "sales.receipts.v1", "shop.context.v2"]: errs.append("views_used mismatch")
+if sorted(m.get("views_used", [])) != ["catalog.items.v1", "sales.receipts.v1", "shop.context.v2", "users.list.v1"]: errs.append("views_used mismatch")
 if (m.get("records_forward") or {}) != {"snapshots": ["calendar"]}: errs.append("records_forward must be exactly snapshots [calendar] (design 7207)")
 pid = m.get("id", "")
 for s in m.get("schedules", []):
@@ -46,6 +46,7 @@ for e in m.get("entries", []):
     if e.get("type") == "page" and not str(e.get("route", "")).startswith("/plugin/"): errs.append(f"page {e.get('key')}: route must start with /plugin/")
 hooks = {h.get("event") for h in m.get("hooks", [])}
 if not {"ui.view.ask", "ui.action.ask", "sale.completed"} <= hooks: errs.append("hooks must include ui.view.ask, ui.action.ask and sale.completed (checkout handoff, ut-docs#7115)")
+if "customer.erased" not in hooks: errs.append("hooks must include customer.erased (booking customers lose their link on erasure, 0.9.0+)")
 page_views = {e.get("view") for e in m.get("entries", []) if e.get("type") == "page"}
 for e in m.get("entries", []):
     if e.get("type") == "button" and e.get("opens_view") not in page_views:

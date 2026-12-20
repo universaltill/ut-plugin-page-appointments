@@ -27,3 +27,16 @@ func (t tr) s(key string, args ...any) string {
 
 // lit is a composed literal in the operator's language.
 func (t tr) lit(key string, args ...any) Component { return Lit(t.s(key, args...)) }
+
+// n is a counted text with a plural form (tester round 3: "1 walk-in(s)"):
+// prefix+"one" for exactly one, prefix+"other" otherwise (prefix ends in
+// ".", so the key test sees the family). The count is the first
+// argument. Languages with more forms get them from Weblate as more keys
+// later; until then .other covers them.
+func (t tr) n(prefix string, count int, args ...any) string {
+	form := "other"
+	if count == 1 {
+		form = "one"
+	}
+	return t.s(prefix+form, append([]any{count}, args...)...)
+}

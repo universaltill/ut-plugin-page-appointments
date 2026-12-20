@@ -66,9 +66,14 @@ func (r *Repository) Queue(ctx context.Context, since time.Time) ([]QueueEntry, 
 }
 
 // PurgeQueue deletes the entries that arrived before the start of the shop's
-// current business day, and those already seated. It returns the count.
+// current business day, and those already seated, plus the calls made before
+// that day (ut-docs#8344). It returns the count of queue entries.
 func (r *Repository) PurgeQueue(ctx context.Context, before time.Time) (int, error) {
 	n, err := r.db.Exec(ctx, SQLPurgeQueue, before.Unix())
+	if err != nil {
+		return int(n), err
+	}
+	_, err = r.db.Exec(ctx, SQLPurgeCalls, before.Unix())
 	return int(n), err
 }
 

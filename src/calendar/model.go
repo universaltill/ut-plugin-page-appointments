@@ -13,6 +13,14 @@ import (
 type Booking struct {
 	engine.Appointment
 	FirstName string
+	// Type is the appointment type code it was booked as (ut-docs#8342), "".
+	Type string
+	// CustomerRef is the core customer id the booking is linked to ("" none;
+	// owner 2026-12-16). Only the id is kept here; CustomerName is core's
+	// first name for it, read through customers:pick when the rows load.
+	// A linked booking keeps no FirstName of its own.
+	CustomerRef  string
+	CustomerName string
 }
 
 // Staff is a bookable resource with its display name. A provider-mastered
@@ -128,7 +136,10 @@ type Ask struct {
 	Params   map[string]string `json:"params"`
 	Locale   string            `json:"locale"`
 	Operator *Operator         `json:"operator"`
-	Now      time.Time         `json:"-"`
+	// Row is core's "row": the key of the table row whose button was
+	// pressed (ut-docs#7468). Core does not sign it: always re-validated.
+	Row string    `json:"row"`
+	Now time.Time `json:"-"`
 }
 
 // Deps are the handler's collaborators.
@@ -138,4 +149,11 @@ type Deps struct {
 	// Route is the plugin's own calendar page, the redirect target of the
 	// sell-screen overlay's "Open calendar" button.
 	Route string
+	// ShopName, when set, returns the shop's name for the queue board title
+	// (shop.context.v2 store_name); "" or nil shows the board's own title.
+	ShopName func() string
+	// Users, when set, lists the till's sign-ins (users.list.v1: id, display
+	// name, active) for the manager's link page; nil or an error: the link
+	// page says the till did not share the list.
+	Users func() ([]TillUser, error)
 }

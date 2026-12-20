@@ -64,9 +64,11 @@ type Column struct {
 // Table shows rows; every cell matches its column kind (string, number,
 // MoneyValue or nil).
 type Table struct {
-	Type    string   `json:"type"`
-	Columns []Column `json:"columns"`
-	Rows    [][]any  `json:"rows"`
+	Type      string     `json:"type"`
+	Columns   []Column   `json:"columns"`
+	Rows      [][]any    `json:"rows"`
+	RowAction *RowAction `json:"row_action,omitempty"`
+	RowKeys   []*string  `json:"row_keys,omitempty"`
 }
 
 // EmptyState is shown when there is nothing to list.
@@ -90,6 +92,19 @@ type Field struct {
 	Required bool     `json:"required,omitempty"`
 	Options  []Option `json:"options,omitempty"`
 	Value    any      `json:"value,omitempty"`
+	// a number field's stepper (core, part C 2026-12-17)
+	Step    int   `json:"step,omitempty"`
+	Min     *int  `json:"min,omitempty"`
+	Max     *int  `json:"max,omitempty"`
+	Presets []int `json:"presets,omitempty"`
+}
+
+// RowAction is a table's one row button (ut-docs#7468): it posts Action with
+// core's _row = that row's key.
+type RowAction struct {
+	Action string `json:"action"`
+	Label  Text   `json:"label"`
+	Style  string `json:"style,omitempty"`
 }
 
 // Form posts _action=Action with its fields.

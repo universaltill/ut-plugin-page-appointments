@@ -3,8 +3,8 @@
 // the sole writer). It is pure: no host call, no clock, no storage; the caller
 // passes the current bookings and hands the bytes to snapshot_set.
 //
-// The payload has a closed key set. It carries a client's first name and the
-// service names, and never a contact detail, note, deposit, amount, sale
+// The payload has a closed key set. It carries the label pack id (words
+// only), a client's first name and the service names, and never a contact detail, note, deposit, amount, sale
 // reference, late-cancel flag, origin till or provider id; the builder reads
 // only the fields it copies, and the tests pin the exact keys.
 package snapshot
@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/universaltill/ut-plugin-page-appointments/src/engine"
+	"github.com/universaltill/ut-plugin-page-appointments/src/labels"
 	"github.com/universaltill/ut-plugin-page-appointments/src/store"
 )
 
@@ -48,6 +49,9 @@ type Input struct {
 	Zone      *time.Location
 	Resources []store.ResourceRecord
 	Bookings  []store.Booking
+	// Pack is the shop's label pack id (the words replicas draw; no data).
+	// An unknown or empty id is sent as the default pack.
+	Pack string
 }
 
 type resourceOut struct {
@@ -72,6 +76,7 @@ type apptOut struct {
 type payload struct {
 	V            int           `json:"v"`
 	AsOf         string        `json:"as_of"`
+	Pack         string        `json:"pack,omitempty"` // label pack id; absent in older snapshots
 	Zone         string        `json:"zone"`
 	FromUTC      string        `json:"from_utc"`
 	ToUTC        string        `json:"to_utc"`
@@ -109,7 +114,7 @@ func Build(in Input) ([]byte, error) {
 	}
 	from, to := Window(in.Now, in.Zone)
 	p := payload{
-		V: Version, AsOf: ts(in.Now.Truncate(time.Second)), Zone: in.Zone.String(),
+		V: Version, AsOf: ts(in.Now.Truncate(time.Second)), Zone: in.Zone.String(), Pack: labels.Get(in.Pack).ID,
 		FromUTC: ts(from), ToUTC: ts(to),
 		Resources: []resourceOut{}, Appointments: []apptOut{},
 	}

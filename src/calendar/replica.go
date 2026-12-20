@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/universaltill/ut-plugin-page-appointments/src/engine"
+	"github.com/universaltill/ut-plugin-page-appointments/src/labels"
 	"github.com/universaltill/ut-plugin-page-appointments/src/snapshot"
 )
 
@@ -36,6 +37,9 @@ func ReplicaDocument(p snapshot.Payload, found bool, a ReplicaAsk) *Document {
 		loc = "en"
 	}
 	t := tr{locale: loc}
+	// the main till's label pack (round 3): an older snapshot has none, an
+	// unknown id falls back to the default pack
+	pack := labels.Get(p.Pack)
 	doc := &Document{Version: 1, Title: Key("appt.cal.title")}
 	if !found {
 		doc.Components = append(doc.Components, emptyState(Key("appt.replica.none"), Key("appt.replica.none_body")))
@@ -105,15 +109,15 @@ func ReplicaDocument(p snapshot.Payload, found bool, a ReplicaAsk) *Document {
 			if e1 != nil || e2 != nil || civil(s, zone) != day { // rows outside the day (or window) are ignored
 				continue
 			}
-			state := t.s("appt.cal.state." + ap.St)
+			state := stateIn(t, pack, engine.State(ap.St))
 			if ap.W {
 				state += " (" + t.s("appt.cal.tag.walkin") + ")"
 			}
 			name := ap.N
 			if name == "" {
-				name = t.s("appt.cal.walkin_client")
+				name = t.s(pack.Key(labels.Walkin))
 			}
-			rows = append(rows, []any{s.In(zone).Format("15:04") + "-" + e.In(zone).Format("15:04"), name, strings.Join(ap.Svc, ", "), state})
+			rows = append(rows, []any{ltrIn(t.locale, s.In(zone).Format("15:04")+"-"+e.In(zone).Format("15:04")), name, strings.Join(ap.Svc, ", "), state})
 		}
 		doc.Components = append(doc.Components, heading(Lit(r.Name)))
 		if len(rows) == 0 {
@@ -121,7 +125,7 @@ func ReplicaDocument(p snapshot.Payload, found bool, a ReplicaAsk) *Document {
 			continue
 		}
 		doc.Components = append(doc.Components, table(
-			[]Component{Key("appt.cal.col_time"), Key("appt.cal.col_client"), Key("appt.cal.col_service"), Key("appt.cal.col_status")},
+			[]Component{Key("appt.cal.col_time"), Key(pack.Key(labels.Person)), Key(pack.Key(labels.Service)), Key("appt.cal.col_status")},
 			[]string{"text", "text", "text", "text"}, rows))
 	}
 	if p.Truncated {

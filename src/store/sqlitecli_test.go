@@ -39,7 +39,9 @@ func newCLIDB(t testing.TB) *cliDB {
 
 func (c *cliDB) run(script string) ([]byte, error) {
 	cmd := exec.Command("sqlite3", "-bail", "-json", c.path)
-	cmd.Stdin = strings.NewReader(script)
+	// .timeout: concurrent writers wait for the lock as a host connection
+	// with a busy timeout would, instead of failing at once.
+	cmd.Stdin = strings.NewReader(".timeout 5000\n" + script)
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	if err := cmd.Run(); err != nil {

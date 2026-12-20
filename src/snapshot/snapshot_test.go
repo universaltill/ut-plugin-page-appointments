@@ -79,7 +79,7 @@ func TestBuild_ClosedKeySet_7207(t *testing.T) {
 		t.Fatal(err)
 	}
 	top := decode(t, raw)
-	if got, want := keys(top), []string{"appointments", "as_of", "from_utc", "resources", "to_utc", "truncated", "v", "zone"}; !reflect.DeepEqual(got, want) {
+	if got, want := keys(top), []string{"appointments", "as_of", "from_utc", "pack", "resources", "to_utc", "truncated", "v", "zone"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("top-level keys = %v, want %v", got, want)
 	}
 	a := top["appointments"].([]any)[0].(map[string]any)
@@ -100,6 +100,10 @@ func TestBuild_ClosedKeySet_7207(t *testing.T) {
 	}
 	if svc := a["svc"].([]any); len(svc) != 1 || svc[0] != "Skin fade" {
 		t.Errorf("svc = %v", svc)
+	}
+	// the label pack id (round 3): words only; no pack set = the default
+	if top["pack"] != "generic" {
+		t.Fatalf("pack = %v", top["pack"])
 	}
 	if top["v"] != float64(1) || top["zone"] != "Europe/London" || top["truncated"] != false || top["as_of"] != "2026-11-28T09:15:00Z" {
 		t.Errorf("header = %v", top)
@@ -352,5 +356,20 @@ func TestBuild_AppointmentsOnlyOnListedResources_7207(t *testing.T) {
 	raw, _ = snapshot.Build(in)
 	if decode(t, raw)["truncated"] != false {
 		t.Error("inactive resource rows flagged truncated")
+	}
+}
+
+// Round 3: the shop's label pack travels with the snapshot so a replica uses
+// the same words; an unknown id is sent as the default pack.
+func TestBuild_CarriesTheLabelPack(t *testing.T) {
+	for in, want := range map[string]string{"clinic": "clinic", "barber": "barber", "": "generic", "../x": "generic"} {
+		raw, err := snapshot.Build(snapshot.Input{Now: time.Date(2026, 11, 28, 9, 15, 0, 0, time.UTC), Zone: time.UTC, Pack: in})
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := snapshot.Decode(raw)
+		if err != nil || p.Pack != want {
+			t.Errorf("pack %q -> %q (%v), want %q", in, p.Pack, err, want)
+		}
 	}
 }

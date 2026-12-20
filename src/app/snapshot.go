@@ -64,7 +64,7 @@ func publishSnapshot(ctx context.Context, repo *store.Repository, d Deps, now ti
 	if err != nil {
 		return err
 	}
-	next, err := snapshot.Build(snapshot.Input{Now: now, Zone: zone, Resources: res, Bookings: bks})
+	next, err := snapshot.Build(snapshot.Input{Now: now, Zone: zone, Resources: res, Bookings: bks, Pack: set.LabelPack})
 	if err != nil {
 		return err
 	}

@@ -76,6 +76,22 @@ func TestShopCurrency(t *testing.T) {
 	}
 }
 
+func TestShopName(t *testing.T) {
+	fake(t, func(name string, _ json.RawMessage) (json.RawMessage, error) {
+		if name != "shop.context.v2" {
+			t.Fatalf("view %s", name)
+		}
+		return json.RawMessage(`[{"store_name":"Corner Shop","currency_code":"GBP"}]`), nil
+	})
+	if n, err := hostview.ShopName(); err != nil || n != "Corner Shop" {
+		t.Fatalf("%q %v", n, err)
+	}
+	fake(t, func(string, json.RawMessage) (json.RawMessage, error) { return json.RawMessage(`[]`), nil })
+	if _, err := hostview.ShopName(); err == nil {
+		t.Fatal("no row accepted")
+	}
+}
+
 // dayOf fakes sales.receipts.v1 over n receipts (oldest first, ids r0..r<n-1>)
 // with the view's real arg bounds, counting calls.
 func dayOf(t *testing.T, n int, calls *int) {
@@ -174,5 +190,22 @@ func TestReceiptsAlwaysAskForToday_7267(t *testing.T) {
 	}
 	if calls == 0 {
 		t.Fatal("no view call")
+	}
+}
+
+func TestUsers(t *testing.T) {
+	fake(t, func(name string, _ json.RawMessage) (json.RawMessage, error) {
+		if name != "users.list.v1" {
+			t.Fatalf("view %s", name)
+		}
+		return json.RawMessage(`[{"id":"u1","display_name":"Alex","active":true},{"id":"u2","display_name":"Old","active":false},{"id":"","display_name":"x","active":true}]`), nil
+	})
+	us, err := hostview.Users()
+	if err != nil || len(us) != 2 || us[0].ID != "u1" || us[0].Name != "Alex" || !us[0].Active || us[1].Active {
+		t.Fatalf("%+v %v", us, err)
+	}
+	fake(t, func(string, json.RawMessage) (json.RawMessage, error) { return nil, plugin.ErrDenied })
+	if _, err := hostview.Users(); err == nil {
+		t.Fatal("a denied view gave users")
 	}
 }

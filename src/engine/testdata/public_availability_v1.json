@@ -1,0 +1,1203 @@
+[
+ {
+  "name": "two_days_room_and_gap",
+  "zone": "Europe/London",
+  "now": "2026-01-14T08:00:00Z",
+  "input": {
+   "from": {
+    "Y": 2026,
+    "M": 1,
+    "D": 14
+   },
+   "days": 2,
+   "resources": [
+    {
+     "ID": "alex",
+     "Kind": "practitioner",
+     "Active": true,
+     "WorkingHours": {
+      "0": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "1": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "2": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "3": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "4": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "5": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "6": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ]
+     },
+     "TimeOff": [
+      {
+       "From": "2026-01-14T16:00:00Z",
+       "To": "2026-01-14T17:00:00Z",
+       "Reason": "doctor"
+      }
+     ]
+    },
+    {
+     "ID": "room",
+     "Kind": "room",
+     "Active": true,
+     "WorkingHours": {
+      "0": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "1": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "2": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "3": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "4": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "5": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "6": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ]
+     },
+     "TimeOff": null
+    }
+   ],
+   "services": [
+    {
+     "SKU": "cut",
+     "DurationMin": 0,
+     "BufferMin": 0,
+     "ResourceIDs": null,
+     "All": true,
+     "Active": true,
+     "Segments": [
+      {
+       "kind": "active",
+       "min": 30
+      }
+     ],
+     "Requires": [
+      {
+       "kind": "practitioner"
+      }
+     ]
+    },
+    {
+     "SKU": "colour",
+     "DurationMin": 0,
+     "BufferMin": 0,
+     "ResourceIDs": null,
+     "All": true,
+     "Active": true,
+     "Segments": [
+      {
+       "kind": "active",
+       "min": 30
+      },
+      {
+       "kind": "processing",
+       "min": 30
+      },
+      {
+       "kind": "active",
+       "min": 15
+      }
+     ],
+     "Requires": [
+      {
+       "kind": "practitioner"
+      },
+      {
+       "kind": "room"
+      }
+     ]
+    },
+    {
+     "SKU": "room-only",
+     "DurationMin": 0,
+     "BufferMin": 0,
+     "ResourceIDs": null,
+     "All": true,
+     "Active": true,
+     "Segments": [
+      {
+       "kind": "active",
+       "min": 30
+      }
+     ],
+     "Requires": [
+      {
+       "kind": "room"
+      }
+     ]
+    },
+    {
+     "SKU": "off",
+     "DurationMin": 30,
+     "BufferMin": 0,
+     "ResourceIDs": null,
+     "All": true,
+     "Active": false
+    }
+   ],
+   "existing": [
+    {
+     "ID": "appt-secret-id",
+     "OriginTillID": "",
+     "Source": "own",
+     "ResourceID": "alex",
+     "Start": "2026-01-14T10:00:00Z",
+     "End": "2026-01-14T10:30:00Z",
+     "BufferMin": 15,
+     "State": "booked",
+     "Lines": null,
+     "WalkIn": false,
+     "Deposit": 0,
+     "SaleRef": "",
+     "LateCancel": false,
+     "SupersedesID": "",
+     "CreatedAt": "0001-01-01T00:00:00Z",
+     "Holds": [
+      {
+       "resource_id": "alex",
+       "kind": "practitioner",
+       "segment": "active",
+       "start": "2026-01-14T10:00:00Z",
+       "end": "2026-01-14T10:30:00Z"
+      },
+      {
+       "resource_id": "alex",
+       "kind": "practitioner",
+       "segment": "buffer",
+       "start": "2026-01-14T10:30:00Z",
+       "end": "2026-01-14T10:45:00Z"
+      },
+      {
+       "resource_id": "room",
+       "kind": "room",
+       "segment": "active",
+       "start": "2026-01-14T10:00:00Z",
+       "end": "2026-01-14T10:30:00Z"
+      },
+      {
+       "resource_id": "room",
+       "kind": "room",
+       "segment": "buffer",
+       "start": "2026-01-14T10:30:00Z",
+       "end": "2026-01-14T10:45:00Z"
+      }
+     ]
+    }
+   ],
+   "rules": {
+    "online": {
+     "lead_min": 0,
+     "horizon_days": 0,
+     "auto_confirm": false,
+     "new_persons_online": false
+    }
+   },
+   "policy": {
+    "SlotStepMin": 60,
+    "NoShowGraceMin": 15,
+    "LateCancelHours": 24,
+    "AllowDoubleBooking": false,
+    "OverrunMin": 5
+   }
+  },
+  "want": {
+   "v": 1,
+   "zone": "Europe/London",
+   "as_of": "2026-01-14T08:00:00Z",
+   "days": [
+    {
+     "date": "2026-01-14",
+     "services": [
+      {
+       "sku": "colour",
+       "slots": [
+        {
+         "start": "2026-01-14T11:00:00Z",
+         "end": "2026-01-14T12:15:00Z",
+         "lead": "alex"
+        },
+        {
+         "start": "2026-01-14T12:00:00Z",
+         "end": "2026-01-14T13:15:00Z",
+         "lead": "alex"
+        },
+        {
+         "start": "2026-01-14T13:00:00Z",
+         "end": "2026-01-14T14:15:00Z",
+         "lead": "alex"
+        },
+        {
+         "start": "2026-01-14T14:00:00Z",
+         "end": "2026-01-14T15:15:00Z",
+         "lead": "alex"
+        }
+       ]
+      },
+      {
+       "sku": "cut",
+       "slots": [
+        {
+         "start": "2026-01-14T09:00:00Z",
+         "end": "2026-01-14T09:30:00Z",
+         "lead": "alex"
+        },
+        {
+         "start": "2026-01-14T11:00:00Z",
+         "end": "2026-01-14T11:30:00Z",
+         "lead": "alex"
+        },
+        {
+         "start": "2026-01-14T12:00:00Z",
+         "end": "2026-01-14T12:30:00Z",
+         "lead": "alex"
+        },
+        {
+         "start": "2026-01-14T13:00:00Z",
+         "end": "2026-01-14T13:30:00Z",
+         "lead": "alex"
+        },
+        {
+         "start": "2026-01-14T14:00:00Z",
+         "end": "2026-01-14T14:30:00Z",
+         "lead": "alex"
+        },
+        {
+         "start": "2026-01-14T15:00:00Z",
+         "end": "2026-01-14T15:30:00Z",
+         "lead": "alex"
+        }
+       ]
+      }
+     ],
+     "busy": [
+      {
+       "resource_id": "alex",
+       "start": "2026-01-14T10:00:00Z",
+       "end": "2026-01-14T10:45:00Z"
+      },
+      {
+       "resource_id": "room",
+       "start": "2026-01-14T10:00:00Z",
+       "end": "2026-01-14T10:45:00Z"
+      }
+     ]
+    },
+    {
+     "date": "2026-01-15",
+     "services": [
+      {
+       "sku": "colour",
+       "slots": [
+        {
+         "start": "2026-01-15T09:00:00Z",
+         "end": "2026-01-15T10:15:00Z",
+         "lead": "alex"
+        },
+        {
+         "start": "2026-01-15T10:00:00Z",
+         "end": "2026-01-15T11:15:00Z",
+         "lead": "alex"
+        },
+        {
+         "start": "2026-01-15T11:00:00Z",
+         "end": "2026-01-15T12:15:00Z",
+         "lead": "alex"
+        },
+        {
+         "start": "2026-01-15T12:00:00Z",
+         "end": "2026-01-15T13:15:00Z",
+         "lead": "alex"
+        },
+        {
+         "start": "2026-01-15T13:00:00Z",
+         "end": "2026-01-15T14:15:00Z",
+         "lead": "alex"
+        },
+        {
+         "start": "2026-01-15T14:00:00Z",
+         "end": "2026-01-15T15:15:00Z",
+         "lead": "alex"
+        },
+        {
+         "start": "2026-01-15T15:00:00Z",
+         "end": "2026-01-15T16:15:00Z",
+         "lead": "alex"
+        }
+       ]
+      },
+      {
+       "sku": "cut",
+       "slots": [
+        {
+         "start": "2026-01-15T09:00:00Z",
+         "end": "2026-01-15T09:30:00Z",
+         "lead": "alex"
+        },
+        {
+         "start": "2026-01-15T10:00:00Z",
+         "end": "2026-01-15T10:30:00Z",
+         "lead": "alex"
+        },
+        {
+         "start": "2026-01-15T11:00:00Z",
+         "end": "2026-01-15T11:30:00Z",
+         "lead": "alex"
+        },
+        {
+         "start": "2026-01-15T12:00:00Z",
+         "end": "2026-01-15T12:30:00Z",
+         "lead": "alex"
+        },
+        {
+         "start": "2026-01-15T13:00:00Z",
+         "end": "2026-01-15T13:30:00Z",
+         "lead": "alex"
+        },
+        {
+         "start": "2026-01-15T14:00:00Z",
+         "end": "2026-01-15T14:30:00Z",
+         "lead": "alex"
+        },
+        {
+         "start": "2026-01-15T15:00:00Z",
+         "end": "2026-01-15T15:30:00Z",
+         "lead": "alex"
+        },
+        {
+         "start": "2026-01-15T16:00:00Z",
+         "end": "2026-01-15T16:30:00Z",
+         "lead": "alex"
+        }
+       ]
+      }
+     ],
+     "busy": []
+    }
+   ],
+   "skipped": [
+    "room-only"
+   ]
+  }
+ },
+ {
+  "name": "online_lead_horizon_protected",
+  "zone": "Europe/London",
+  "now": "2026-01-14T08:00:00Z",
+  "input": {
+   "from": {
+    "Y": 2026,
+    "M": 1,
+    "D": 14
+   },
+   "days": 2,
+   "resources": [
+    {
+     "ID": "alex",
+     "Kind": "practitioner",
+     "Active": true,
+     "WorkingHours": {
+      "0": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "1": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "2": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "3": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "4": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "5": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "6": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ]
+     },
+     "TimeOff": [
+      {
+       "From": "2026-01-14T16:00:00Z",
+       "To": "2026-01-14T17:00:00Z",
+       "Reason": "doctor"
+      }
+     ]
+    },
+    {
+     "ID": "room",
+     "Kind": "room",
+     "Active": true,
+     "WorkingHours": {
+      "0": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "1": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "2": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "3": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "4": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "5": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "6": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ]
+     },
+     "TimeOff": null
+    }
+   ],
+   "services": [
+    {
+     "SKU": "cut",
+     "DurationMin": 0,
+     "BufferMin": 0,
+     "ResourceIDs": null,
+     "All": true,
+     "Active": true,
+     "Segments": [
+      {
+       "kind": "active",
+       "min": 30
+      }
+     ],
+     "Requires": [
+      {
+       "kind": "practitioner"
+      }
+     ]
+    },
+    {
+     "SKU": "colour",
+     "DurationMin": 0,
+     "BufferMin": 0,
+     "ResourceIDs": null,
+     "All": true,
+     "Active": true,
+     "Segments": [
+      {
+       "kind": "active",
+       "min": 30
+      },
+      {
+       "kind": "processing",
+       "min": 30
+      },
+      {
+       "kind": "active",
+       "min": 15
+      }
+     ],
+     "Requires": [
+      {
+       "kind": "practitioner"
+      },
+      {
+       "kind": "room"
+      }
+     ]
+    },
+    {
+     "SKU": "room-only",
+     "DurationMin": 0,
+     "BufferMin": 0,
+     "ResourceIDs": null,
+     "All": true,
+     "Active": true,
+     "Segments": [
+      {
+       "kind": "active",
+       "min": 30
+      }
+     ],
+     "Requires": [
+      {
+       "kind": "room"
+      }
+     ]
+    },
+    {
+     "SKU": "off",
+     "DurationMin": 30,
+     "BufferMin": 0,
+     "ResourceIDs": null,
+     "All": true,
+     "Active": false
+    }
+   ],
+   "existing": [
+    {
+     "ID": "appt-secret-id",
+     "OriginTillID": "",
+     "Source": "own",
+     "ResourceID": "alex",
+     "Start": "2026-01-14T10:00:00Z",
+     "End": "2026-01-14T10:30:00Z",
+     "BufferMin": 15,
+     "State": "booked",
+     "Lines": null,
+     "WalkIn": false,
+     "Deposit": 0,
+     "SaleRef": "",
+     "LateCancel": false,
+     "SupersedesID": "",
+     "CreatedAt": "0001-01-01T00:00:00Z",
+     "Holds": [
+      {
+       "resource_id": "alex",
+       "kind": "practitioner",
+       "segment": "active",
+       "start": "2026-01-14T10:00:00Z",
+       "end": "2026-01-14T10:30:00Z"
+      },
+      {
+       "resource_id": "alex",
+       "kind": "practitioner",
+       "segment": "buffer",
+       "start": "2026-01-14T10:30:00Z",
+       "end": "2026-01-14T10:45:00Z"
+      },
+      {
+       "resource_id": "room",
+       "kind": "room",
+       "segment": "active",
+       "start": "2026-01-14T10:00:00Z",
+       "end": "2026-01-14T10:30:00Z"
+      },
+      {
+       "resource_id": "room",
+       "kind": "room",
+       "segment": "buffer",
+       "start": "2026-01-14T10:30:00Z",
+       "end": "2026-01-14T10:45:00Z"
+      }
+     ]
+    }
+   ],
+   "rules": {
+    "blocks": [
+     {
+      "id": "b",
+      "resource_id": "alex",
+      "type": "new",
+      "start": "2026-01-14T14:00:00Z",
+      "end": "2026-01-14T15:00:00Z",
+      "unlock_before_min": 60
+     }
+    ],
+    "online": {
+     "lead_min": 120,
+     "horizon_days": 1,
+     "auto_confirm": false,
+     "new_persons_online": false
+    }
+   },
+   "policy": {
+    "SlotStepMin": 60,
+    "NoShowGraceMin": 15,
+    "LateCancelHours": 24,
+    "AllowDoubleBooking": false,
+    "OverrunMin": 5
+   }
+  },
+  "want": {
+   "v": 1,
+   "zone": "Europe/London",
+   "as_of": "2026-01-14T08:00:00Z",
+   "days": [
+    {
+     "date": "2026-01-14",
+     "services": [
+      {
+       "sku": "colour",
+       "slots": [
+        {
+         "start": "2026-01-14T11:00:00Z",
+         "end": "2026-01-14T12:15:00Z",
+         "lead": "alex"
+        },
+        {
+         "start": "2026-01-14T12:00:00Z",
+         "end": "2026-01-14T13:15:00Z",
+         "lead": "alex"
+        }
+       ]
+      },
+      {
+       "sku": "cut",
+       "slots": [
+        {
+         "start": "2026-01-14T11:00:00Z",
+         "end": "2026-01-14T11:30:00Z",
+         "lead": "alex"
+        },
+        {
+         "start": "2026-01-14T12:00:00Z",
+         "end": "2026-01-14T12:30:00Z",
+         "lead": "alex"
+        },
+        {
+         "start": "2026-01-14T13:00:00Z",
+         "end": "2026-01-14T13:30:00Z",
+         "lead": "alex"
+        },
+        {
+         "start": "2026-01-14T15:00:00Z",
+         "end": "2026-01-14T15:30:00Z",
+         "lead": "alex"
+        }
+       ]
+      }
+     ],
+     "busy": [
+      {
+       "resource_id": "alex",
+       "start": "2026-01-14T10:00:00Z",
+       "end": "2026-01-14T10:45:00Z"
+      },
+      {
+       "resource_id": "room",
+       "start": "2026-01-14T10:00:00Z",
+       "end": "2026-01-14T10:45:00Z"
+      }
+     ]
+    },
+    {
+     "date": "2026-01-15",
+     "services": [
+      {
+       "sku": "colour",
+       "slots": []
+      },
+      {
+       "sku": "cut",
+       "slots": []
+      }
+     ],
+     "busy": []
+    }
+   ],
+   "skipped": [
+    "room-only"
+   ]
+  }
+ },
+ {
+  "name": "spring_forward_day",
+  "zone": "Europe/London",
+  "now": "2026-03-27T00:00:00Z",
+  "input": {
+   "from": {
+    "Y": 2026,
+    "M": 3,
+    "D": 28
+   },
+   "days": 2,
+   "resources": [
+    {
+     "ID": "alex",
+     "Kind": "practitioner",
+     "Active": true,
+     "WorkingHours": {
+      "0": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "1": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "2": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "3": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "4": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "5": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "6": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ]
+     },
+     "TimeOff": [
+      {
+       "From": "2026-01-14T16:00:00Z",
+       "To": "2026-01-14T17:00:00Z",
+       "Reason": "doctor"
+      }
+     ]
+    },
+    {
+     "ID": "room",
+     "Kind": "room",
+     "Active": true,
+     "WorkingHours": {
+      "0": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "1": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "2": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "3": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "4": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "5": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ],
+      "6": [
+       {
+        "StartMin": 540,
+        "EndMin": 1020
+       }
+      ]
+     },
+     "TimeOff": null
+    }
+   ],
+   "services": [
+    {
+     "SKU": "cut",
+     "DurationMin": 0,
+     "BufferMin": 0,
+     "ResourceIDs": null,
+     "All": true,
+     "Active": true,
+     "Segments": [
+      {
+       "kind": "active",
+       "min": 30
+      }
+     ],
+     "Requires": [
+      {
+       "kind": "practitioner"
+      }
+     ]
+    },
+    {
+     "SKU": "colour",
+     "DurationMin": 0,
+     "BufferMin": 0,
+     "ResourceIDs": null,
+     "All": true,
+     "Active": true,
+     "Segments": [
+      {
+       "kind": "active",
+       "min": 30
+      },
+      {
+       "kind": "processing",
+       "min": 30
+      },
+      {
+       "kind": "active",
+       "min": 15
+      }
+     ],
+     "Requires": [
+      {
+       "kind": "practitioner"
+      },
+      {
+       "kind": "room"
+      }
+     ]
+    },
+    {
+     "SKU": "room-only",
+     "DurationMin": 0,
+     "BufferMin": 0,
+     "ResourceIDs": null,
+     "All": true,
+     "Active": true,
+     "Segments": [
+      {
+       "kind": "active",
+       "min": 30
+      }
+     ],
+     "Requires": [
+      {
+       "kind": "room"
+      }
+     ]
+    },
+    {
+     "SKU": "off",
+     "DurationMin": 30,
+     "BufferMin": 0,
+     "ResourceIDs": null,
+     "All": true,
+     "Active": false
+    }
+   ],
+   "rules": {
+    "online": {
+     "lead_min": 0,
+     "horizon_days": 0,
+     "auto_confirm": false,
+     "new_persons_online": false
+    }
+   },
+   "policy": {
+    "SlotStepMin": 60,
+    "NoShowGraceMin": 15,
+    "LateCancelHours": 24,
+    "AllowDoubleBooking": false,
+    "OverrunMin": 5
+   }
+  },
+  "want": {
+   "v": 1,
+   "zone": "Europe/London",
+   "as_of": "2026-03-27T00:00:00Z",
+   "days": [
+    {
+     "date": "2026-03-28",
+     "services": [
+      {
+       "sku": "colour",
+       "slots": [
+        {
+         "start": "2026-03-28T09:00:00Z",
+         "end": "2026-03-28T10:15:00Z",
+         "lead": "alex"
+        },
+        {
+         "start": "2026-03-28T10:00:00Z",
+         "end": "2026-03-28T11:15:00Z",
+         "lead": "alex"
+        },
+        {
+         "start": "2026-03-28T11:00:00Z",
+         "end": "2026-03-28T12:15:00Z",
+         "lead": "alex"
+        },
+        {
+         "start": "2026-03-28T12:00:00Z",
+         "end": "2026-03-28T13:15:00Z",
+         "lead": "alex"
+        },
+        {
+         "start": "2026-03-28T13:00:00Z",
+         "end": "2026-03-28T14:15:00Z",
+         "lead": "alex"
+        },
+        {
+         "start": "2026-03-28T14:00:00Z",
+         "end": "2026-03-28T15:15:00Z",
+         "lead": "alex"
+        },
+        {
+         "start": "2026-03-28T15:00:00Z",
+         "end": "2026-03-28T16:15:00Z",
+         "lead": "alex"
+        }
+       ]
+      },
+      {
+       "sku": "cut",
+       "slots": [
+        {
+         "start": "2026-03-28T09:00:00Z",
+         "end": "2026-03-28T09:30:00Z",
+         "lead": "alex"
+        },
+        {
+         "start": "2026-03-28T10:00:00Z",
+         "end": "2026-03-28T10:30:00Z",
+         "lead": "alex"
+        },
+        {
+         "start": "2026-03-28T11:00:00Z",
+         "end": "2026-03-28T11:30:00Z",
+         "lead": "alex"
+        },
+        {
+         "start": "2026-03-28T12:00:00Z",
+         "end": "2026-03-28T12:30:00Z",
+         "lead": "alex"
+        },
+        {
+         "start": "2026-03-28T13:00:00Z",
+         "end": "2026-03-28T13:30:00Z",
+         "lead": "alex"
+        },
+        {
+         "start": "2026-03-28T14:00:00Z",
+         "end": "2026-03-28T14:30:00Z",
+         "lead": "alex"
+        },
+        {
+         "start": "2026-03-28T15:00:00Z",
+         "end": "2026-03-28T15:30:00Z",
+         "lead": "alex"
+        },
+        {
+         "start": "2026-03-28T16:00:00Z",
+         "end": "2026-03-28T16:30:00Z",
+         "lead": "alex"
+        }
+       ]
+      }
+     ],
+     "busy": []
+    },
+    {
+     "date": "2026-03-29",
+     "services": [
+      {
+       "sku": "colour",
+       "slots": [
+        {
+         "start": "2026-03-29T08:00:00Z",
+         "end": "2026-03-29T09:15:00Z",
+         "lead": "alex"
+        },
+        {
+         "start": "2026-03-29T09:00:00Z",
+         "end": "2026-03-29T10:15:00Z",
+         "lead": "alex"
+        },
+        {
+         "start": "2026-03-29T10:00:00Z",
+         "end": "2026-03-29T11:15:00Z",
+         "lead": "alex"
+        },
+        {
+         "start": "2026-03-29T11:00:00Z",
+         "end": "2026-03-29T12:15:00Z",
+         "lead": "alex"
+        },
+        {
+         "start": "2026-03-29T12:00:00Z",
+         "end": "2026-03-29T13:15:00Z",
+         "lead": "alex"
+        },
+        {
+         "start": "2026-03-29T13:00:00Z",
+         "end": "2026-03-29T14:15:00Z",
+         "lead": "alex"
+        },
+        {
+         "start": "2026-03-29T14:00:00Z",
+         "end": "2026-03-29T15:15:00Z",
+         "lead": "alex"
+        }
+       ]
+      },
+      {
+       "sku": "cut",
+       "slots": [
+        {
+         "start": "2026-03-29T08:00:00Z",
+         "end": "2026-03-29T08:30:00Z",
+         "lead": "alex"
+        },
+        {
+         "start": "2026-03-29T09:00:00Z",
+         "end": "2026-03-29T09:30:00Z",
+         "lead": "alex"
+        },
+        {
+         "start": "2026-03-29T10:00:00Z",
+         "end": "2026-03-29T10:30:00Z",
+         "lead": "alex"
+        },
+        {
+         "start": "2026-03-29T11:00:00Z",
+         "end": "2026-03-29T11:30:00Z",
+         "lead": "alex"
+        },
+        {
+         "start": "2026-03-29T12:00:00Z",
+         "end": "2026-03-29T12:30:00Z",
+         "lead": "alex"
+        },
+        {
+         "start": "2026-03-29T13:00:00Z",
+         "end": "2026-03-29T13:30:00Z",
+         "lead": "alex"
+        },
+        {
+         "start": "2026-03-29T14:00:00Z",
+         "end": "2026-03-29T14:30:00Z",
+         "lead": "alex"
+        },
+        {
+         "start": "2026-03-29T15:00:00Z",
+         "end": "2026-03-29T15:30:00Z",
+         "lead": "alex"
+        }
+       ]
+      }
+     ],
+     "busy": []
+    }
+   ],
+   "skipped": [
+    "room-only"
+   ]
+  }
+ }
+]

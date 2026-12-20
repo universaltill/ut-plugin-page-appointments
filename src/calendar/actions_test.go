@@ -22,7 +22,7 @@ func TestCreate_FindThenBook(t *testing.T) {
 	d := newDeps(f)
 	now := now8()
 	find := run(t, d, ask("find", now, cashier, createForm("st1", "cut", "2026-01-14", " Ana ", "")))
-	has(t, find.Document, "Free times with Ana on Wed 2026-01-14")
+	has(t, find.Document, "free times on Wed 14 Jan.")
 	start := jan14(t, 10, 0)
 	ans := run(t, d, ask("create", now, cashier, createForm("st1", "cut", "2026-01-14", "Ana", iso(start))))
 	has(t, ans.Document, "Booked Ana with Ana at 10:00.")
@@ -39,8 +39,8 @@ func TestCreate_FindThenBook(t *testing.T) {
 	if len(f.events) != 1 || f.events[0].ToState != engine.Booked || f.events[0].ActorUserID != "u-cash" || f.events[0].FromState != "" {
 		t.Fatalf("%+v", f.events)
 	}
-	// the day view now lists it
-	has(t, ans.Document, "10:00-10:30")
+	// the calendar now shows it
+	has(t, ans.Document, "10:00–10:30")
 }
 
 func TestCreate_NameRulesAndFieldErrors(t *testing.T) {
@@ -128,7 +128,7 @@ func TestCreate_OverrideNeedsManagerPolicyReasonActor(t *testing.T) {
 	// an overlap shows the override fields to a manager when the shop allows it
 	f, d = setup(true)
 	ans := run(t, d, ask("create", now8(), manager, createForm("st1", "cut", "2026-01-14", "Ana", iso(jan14(t, 10, 15)))))
-	has(t, ans.Document, "Do not write client or health details")
+	has(t, ans.Document, "Do not write personal or health details")
 	if got := strings.Join(fieldNames(ans.Document), ","); !strings.Contains(got, "override_reason") {
 		t.Fatalf("%s", got)
 	}
@@ -226,7 +226,7 @@ func TestMove_SupersedesAndKeepsState(t *testing.T) {
 		}
 	}
 	two := run(t, d, ask("findmove_old_1", now8(), cashier, map[string]any{"staff": "st2", "date": "2026-01-14"})).Document
-	has(t, two, "Free times with Bo")
+	has(t, two, "Bo has ")
 	// moving onto its own old time is fine: the old row does not block itself
 	ans := run(t, d, ask("domove_old_1", now8(), cashier, map[string]any{"staff": "st1", "date": "2026-01-14", "time": iso(jan14(t, 10, 15))}))
 	has(t, ans.Document, "Moved Ana to Ana at 10:15.")
@@ -240,8 +240,8 @@ func TestMove_SupersedesAndKeepsState(t *testing.T) {
 		t.Fatalf("%+v superseded=%v", nu, f.superseded)
 	}
 	// the old row is gone from the day
-	if r := rowsOf(ans.Document); len(r) != 1 {
-		t.Fatalf("%v", r)
+	if bl := gridOf(t, ans.Document)["blocks"].([]Component); len(bl) != 1 {
+		t.Fatalf("%v", bl)
 	}
 	// a second move from the stale button says it is gone
 	ans = run(t, d, ask("move_old_1", now8(), cashier, nil))
@@ -304,7 +304,9 @@ func TestTransitions_CheckInAndStart(t *testing.T) {
 		t.Fatalf("%+v %+v", f.rows["a"], f.events)
 	}
 	det = run(t, d, ask("open_a", now, cashier, nil)).Document
-	if !hasAction(det, "do_start_a") || !hasAction(det, "do_unin_a") {
+	// Start service is the panel's primary (begin_: straight to the chair);
+	// the plain do_start_ step still answers an older page
+	if !hasAction(det, "begin_a") || !hasAction(det, "do_unin_a") {
 		t.Fatal(text(det))
 	}
 	run(t, d, ask("do_start_a", now, cashier, nil))
@@ -314,7 +316,10 @@ func TestTransitions_CheckInAndStart(t *testing.T) {
 	// stale button: checking in an in-service booking is refused with a reason
 	ans := run(t, d, ask("do_checkin_a", now, cashier, nil))
 	has(t, ans.Document, "cannot be done in the booking's current state")
-	has(t, ans.Document, "cannot be completed from this page yet")
+	// in service: the one next step is Go to sale (the old dead end is gone)
+	if !hasAction(ans.Document, "paygo_a") {
+		t.Fatal(text(ans.Document))
+	}
 }
 
 func TestTransitions_UndoCheckIn(t *testing.T) {
@@ -356,13 +361,13 @@ func TestTransitions_NoShowGraceAndProviderConfirm(t *testing.T) {
 	}
 	// provider: the confirm dialog warns and demands the tick
 	pc := run(t, d, ask("ask_noshow_p", at, cashier, nil)).Document
-	has(t, pc, "The provider may charge the client")
+	has(t, pc, "The provider may charge for this booking")
 	if got := strings.Join(fieldNames(pc), ","); got != "ack" {
 		t.Fatalf("%s", got)
 	}
 	// posting do_ without the tick shows the dialog again and writes nothing
 	again := run(t, d, ask("do_noshow_p", at, cashier, map[string]any{"ack": false})).Document
-	has(t, again, "The provider may charge the client")
+	has(t, again, "The provider may charge for this booking")
 	if f.rows["p"].State != engine.Booked {
 		t.Fatal("provider no-show without the confirm")
 	}
@@ -390,7 +395,7 @@ func TestTransitions_UndoNoShow(t *testing.T) {
 	}
 	// the manager needs a reason
 	conf := run(t, d, ask("ask_unns_a", now, manager, nil)).Document
-	has(t, conf, "Do not write client or health details")
+	has(t, conf, "Do not write personal or health details")
 	if got := strings.Join(fieldNames(conf), ","); got != "reason" {
 		t.Fatal(got)
 	}
@@ -449,9 +454,6 @@ func TestTransitions_CancelRules(t *testing.T) {
 	if f.rows["a"].State != engine.CancelledByClient || !f.rows["a"].LateCancel {
 		t.Fatalf("%+v", f.rows["a"])
 	}
-	// the day view tags it
-	d1 := run(t, d, ask("", now, cashier, nil)).Document
-	has(t, d1, "late cancel")
 	// in-service cancel by the shop needs a reason
 	conf = run(t, d, ask("ask_cancels_b", now, cashier, nil)).Document
 	if got := strings.Join(fieldNames(conf), ","); got != "reason" {
@@ -512,9 +514,9 @@ func TestActions_NavigationAndRedirect(t *testing.T) {
 	f := newFake(t)
 	d := newDeps(f)
 	ans := run(t, d, ask("day_20260115", now8(), cashier, nil))
-	has(t, ans.Document, "Thu 2026-01-15")
+	has(t, ans.Document, "15 January 2026")
 	ans = run(t, d, ask("today", now8(), cashier, nil))
-	has(t, ans.Document, "Wed 2026-01-14")
+	has(t, ans.Document, "14 January 2026")
 	ans = run(t, d, Ask{View: ViewToday, Action: "opencal", Locale: "en", Now: now8()})
 	if ans.Redirect != "/plugin/appointments" || ans.Document != nil {
 		t.Fatalf("%+v", ans)

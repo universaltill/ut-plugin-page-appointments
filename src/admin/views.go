@@ -4,11 +4,12 @@ import (
 	"context"
 	"fmt"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/universaltill/ut-plugin-page-appointments/locales"
+	"github.com/universaltill/ut-plugin-page-appointments/src/board"
 	"github.com/universaltill/ut-plugin-page-appointments/src/engine"
+	"github.com/universaltill/ut-plugin-page-appointments/src/labels"
 	"github.com/universaltill/ut-plugin-page-appointments/src/store"
 )
 
@@ -21,13 +22,17 @@ func (h *Handler) build(ctx context.Context, view, locale, resource string, n *N
 	case ViewResources:
 		doc, err = h.resourcesDoc(ctx, locale, resource)
 	case ViewServices:
-		doc, err = h.servicesDoc(ctx, locale)
+		doc, err = h.servicesDoc(ctx, locale, resource)
+	case ViewWhoDoes:
+		doc, err = h.whoDoesDoc(ctx, locale)
 	case ViewHours:
-		doc, err = h.hoursDoc(ctx, resource)
+		doc, err = h.hoursDoc(ctx, locale, resource)
 	case ViewTimeOff:
 		doc, err = h.timeOffDoc(ctx, locale)
 	case ViewSettings:
 		doc, err = h.settingsDoc(ctx)
+	case ViewTypes:
+		doc, err = h.typesDoc(ctx, locale)
 	default:
 		return errDoc("appointments.admin.error.unknown"), nil
 	}
@@ -67,11 +72,22 @@ func resourceOptions(rs []store.ResourceRecord, withNew bool) []Option {
 	return out
 }
 
+// pack is the shop's label pack (the words for who serves); the default
+// pack when the settings cannot be read.
+func (h *Handler) pack(ctx context.Context) labels.Pack {
+	s, err := h.Repo.Settings(ctx)
+	if err != nil {
+		return labels.Get(labels.Default)
+	}
+	return labels.Get(s.LabelPack)
+}
+
 func (h *Handler) resourcesDoc(ctx context.Context, locale, selected string) (Document, error) {
 	rs, err := h.Repo.Resources(ctx)
 	if err != nil {
 		return Document{}, err
 	}
+	pack := h.pack(ctx)
 	cs := []Component{paragraph("appointments.admin.resources.intro")}
 	if len(rs) == 0 {
 		b := K("appointments.admin.resources.empty.body")
@@ -79,14 +95,14 @@ func (h *Handler) resourcesDoc(ctx context.Context, locale, selected string) (Do
 	} else {
 		rows := make([][]any, len(rs))
 		for i, r := range rs {
-			rows[i] = []any{r.DisplayName, cell(locale, "appointments.admin.resources.kind."+r.Kind), cell(locale, yesNo(r.Active, "appointments.admin.resources.status.active", "appointments.admin.resources.status.inactive")), r.LogbookStaffRef}
+			rows[i] = []any{r.DisplayName, cell(locale, kindKey(pack, r.Kind)), cell(locale, yesNo(r.Active, "appointments.admin.resources.status.active", "appointments.admin.resources.status.inactive")), r.LogbookStaffRef}
 		}
 		cs = append(cs, table([]Column{
 			{K("appointments.admin.resources.col.name"), "text"}, {K("appointments.admin.resources.col.kind"), "text"},
 			{K("appointments.admin.resources.col.status"), "text"}, {K("appointments.admin.resources.col.logbook"), "text"},
 		}, rows))
 	}
-	cur := store.ResourceRecord{Resource: engine.Resource{ID: newResource, Kind: "staff", Active: true}}
+	cur := store.ResourceRecord{Resource: engine.Resource{ID: newResource, Kind: engine.ResourcePractitioner, Active: true}}
 	for _, r := range rs {
 		if r.ID == selected {
 			cur = r
@@ -105,8 +121,7 @@ func (h *Handler) resourcesDoc(ctx context.Context, locale, selected string) (Do
 		form(ActSaveResource, "appointments.admin.save",
 			Field{Name: "resource", Label: K("appointments.admin.resources.field.resource"), Kind: "select", Options: resourceOptions(rs, true), Value: cur.ID},
 			Field{Name: "name", Label: K("appointments.admin.resources.field.name"), Kind: "text", Required: true, Value: cur.DisplayName},
-			Field{Name: "kind", Label: K("appointments.admin.resources.field.kind"), Kind: "select", Value: cur.Kind, Options: []Option{
-				{"staff", K("appointments.admin.resources.kind.staff")}, {"chair", K("appointments.admin.resources.kind.chair")}}},
+			Field{Name: "kind", Label: K("appointments.admin.resources.field.kind"), Kind: "select", Value: cur.Kind, Options: kindOptions(pack, cur.Kind)},
 			Field{Name: "colour", Label: K("appointments.admin.resources.field.colour"), Kind: "text", Value: cur.Colour},
 			Field{Name: "status", Label: K("appointments.admin.resources.field.status"), Kind: "select", Value: status, Options: []Option{
 				{"active", K("appointments.admin.resources.status.active")}, {"inactive", K("appointments.admin.resources.status.inactive")}}},
@@ -115,71 +130,11 @@ func (h *Handler) resourcesDoc(ctx context.Context, locale, selected string) (Do
 	return newDoc(kTitleResources, cs...), nil
 }
 
-func (h *Handler) servicesDoc(ctx context.Context, locale string) (Document, error) {
-	svcs, err := h.Repo.Services(ctx)
-	if err != nil {
-		return Document{}, err
-	}
-	rs, err := h.Repo.Resources(ctx)
-	if err != nil {
-		return Document{}, err
-	}
-	set, err := h.Repo.Settings(ctx)
-	if err != nil {
-		return Document{}, err
-	}
-	names := map[string]string{}
-	for _, r := range rs {
-		names[r.ID] = r.DisplayName
-	}
-	cs := []Component{paragraph("appointments.admin.services.intro")}
-	if len(svcs) == 0 {
-		cs = append(cs, EmptyState{Type: "empty_state", Title: K("appointments.admin.services.empty.title")})
-	} else {
-		rows := make([][]any, len(svcs))
-		for i, s := range svcs {
-			who := "*"
-			if !s.All {
-				var ns []string
-				for _, id := range s.ResourceIDs {
-					ns = append(ns, names[id])
-				}
-				who = strings.Join(ns, ", ")
-			}
-			var price any
-			if h.Prices != nil {
-				if p, ok := h.Prices(s.SKU); ok {
-					price = Money(p, set.Currency)
-				}
-			}
-			rows[i] = []any{s.SKU, s.DurationMin, s.BufferMin, who, cell(locale, yesNo(s.Active, "appointments.admin.resources.status.active", "appointments.admin.resources.status.inactive")), price}
-		}
-		cs = append(cs, table([]Column{
-			{K("appointments.admin.services.col.sku"), "text"}, {K("appointments.admin.services.col.duration"), "number"},
-			{K("appointments.admin.services.col.buffer"), "number"}, {K("appointments.admin.services.col.resources"), "text"},
-			{K("appointments.admin.services.col.status"), "text"}, {K("appointments.admin.services.col.price"), "money"},
-		}, rows))
-	}
-	fields := []Field{
-		{Name: "sku", Label: K("appointments.admin.services.field.sku"), Kind: "text", Required: true},
-		{Name: "duration_min", Label: K("appointments.admin.services.field.duration"), Kind: "number", Required: true, Value: "30"},
-		{Name: "buffer_min", Label: K("appointments.admin.services.field.buffer"), Kind: "number", Required: true, Value: "0"},
-		{Name: "active", Label: K("appointments.admin.services.field.active"), Kind: "toggle", Value: true},
-		{Name: "all_resources", Label: K("appointments.admin.services.field.all"), Kind: "toggle", Value: true},
-	}
-	for _, t := range resourceToggles(rs) {
-		fields = append(fields, Field{Name: t.field, Label: L(t.label), Kind: "toggle"})
-	}
-	cs = append(cs, heading("appointments.admin.services.form"), paragraph("appointments.admin.services.price_hint"),
-		form(ActSaveService, "appointments.admin.save", fields...))
-	return newDoc(kTitleServices, cs...), nil
-}
-
 func weekdayKey(d time.Weekday) string { return "appointments.admin.weekday." + strconv.Itoa(int(d)) }
 
 func clock(min int) string { return fmt.Sprintf("%02d:%02d", min/60, min%60) }
 
-func (h *Handler) hoursDoc(ctx context.Context, resourceID string) (Document, error) {
+func (h *Handler) hoursDoc(ctx context.Context, locale, resourceID string) (Document, error) {
 	rs, err := h.Repo.Resources(ctx)
 	if err != nil {
 		return Document{}, err
@@ -207,11 +162,7 @@ func (h *Handler) hoursDoc(ctx context.Context, resourceID string) (Document, er
 		}
 		have = true
 		cs = append(cs, heading(weekdayKey(wd)))
-		rows := make([][]any, len(ws))
-		for i, w := range ws {
-			rows[i] = []any{clock(w.StartMin), clock(w.EndMin)}
-		}
-		cs = append(cs, table([]Column{{K("appointments.admin.hours.col.from"), "text"}, {K("appointments.admin.hours.col.to"), "text"}}, rows))
+		cs = append(cs, hoursRows(cur, wd, ws)...)
 	}
 	if !have {
 		cs = append(cs, EmptyState{Type: "empty_state", Title: K("appointments.admin.hours.empty")})
@@ -230,6 +181,7 @@ func (h *Handler) hoursDoc(ctx context.Context, resourceID string) (Document, er
 		Field{Name: "resource", Label: K("appointments.admin.hours.field.resource"), Kind: "select", Options: resourceOptions(rs, false), Value: cur.ID},
 		Field{Name: "weekday", Label: K("appointments.admin.hours.field.weekday"), Kind: "select", Options: wdOpts, Value: "1"},
 	))
+	cs = append(cs, timingSection(locale, rs, cur, wdOpts)...)
 	return newDoc(kTitleHours, cs...), nil
 }
 
@@ -297,10 +249,19 @@ func (h *Handler) settingsDoc(ctx context.Context) (Document, error) {
 		opts[i] = Option{Value: strconv.Itoa(v), Label: L(strconv.Itoa(v))}
 	}
 	num := func(n int) string { return strconv.Itoa(n) }
+	var packs, names []Option
+	for _, id := range labels.IDs() {
+		packs = append(packs, Option{Value: id, Label: K(labels.Get(id).NameKey())})
+	}
+	for _, m := range board.Modes() {
+		names = append(names, Option{Value: string(m), Label: K("appointments.admin.settings.board_names." + string(m))})
+	}
 	return newDoc(kTitleSettings,
 		paragraph("appointments.admin.settings.intro"),
 		paragraph("appointments.admin.settings.privacy"),
 		paragraph("appointments.admin.settings.checkout_handoff_help"),
+		paragraph("appointments.admin.settings.display_help"),
+		paragraph("appointments.admin.settings.v2_help"),
 		form(ActSaveSettings, "appointments.admin.save",
 			Field{Name: "slot_step_min", Label: K("appointments.admin.settings.field.slot_step"), Kind: "select", Options: opts, Value: num(s.SlotStepMin)},
 			Field{Name: "no_show_grace_min", Label: K("appointments.admin.settings.field.no_show_grace"), Kind: "number", Required: true, Value: num(s.NoShowGraceMin)},
@@ -311,6 +272,14 @@ func (h *Handler) settingsDoc(ctx context.Context) (Document, error) {
 			Field{Name: "retention_days", Label: K("appointments.admin.settings.field.retention"), Kind: "number", Required: true, Value: num(s.RetentionDays)},
 			Field{Name: "shop_zone", Label: K("appointments.admin.settings.field.zone"), Kind: "text", Required: true, Value: s.ShopZone},
 			Field{Name: "currency", Label: K("appointments.admin.settings.field.currency"), Kind: "text", Required: true, Value: s.Currency},
+			Field{Name: "label_pack", Label: K("appointments.admin.settings.field.label_pack"), Kind: "select", Options: packs, Value: s.LabelPack},
+			Field{Name: "board_names", Label: K("appointments.admin.settings.field.board_names"), Kind: "select", Options: names, Value: s.BoardNames},
+			Field{Name: "board_refresh_s", Label: K("appointments.admin.settings.field.board_refresh"), Kind: "number", Required: true, Value: num(s.BoardRefreshS)},
+			Field{Name: "offer_ttl_min", Label: K("appointments.admin.settings.field.offer_ttl"), Kind: "number", Required: true, Value: num(s.OfferTTLMin)},
+			Field{Name: "online_lead_min", Label: K("appointments.admin.settings.field.online_lead"), Kind: "number", Required: true, Value: num(s.Online.LeadMin)},
+			Field{Name: "online_horizon_days", Label: K("appointments.admin.settings.field.online_horizon"), Kind: "number", Required: true, Value: num(s.Online.HorizonDays)},
+			Field{Name: "online_auto_confirm", Label: K("appointments.admin.settings.field.online_auto_confirm"), Kind: "toggle", Value: s.Online.AutoConfirm},
+			Field{Name: "online_new_persons", Label: K("appointments.admin.settings.field.online_new_persons"), Kind: "toggle", Value: s.Online.NewPersonsOnline},
 		),
 	), nil
 }

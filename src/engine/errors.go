@@ -19,4 +19,12 @@ var (
 	ErrDepositTooLarge      = errors.New("deposit_too_large")
 	ErrDepositInvalid       = errors.New("deposit_invalid")
 	ErrAmountTooLarge       = errors.New("amount_too_large")
+
+	// Engine v2 (ut-docs#8341, #8342).
+	ErrProtectedSlot       = errors.New("protected_slot")
+	ErrTypeNotOnline       = errors.New("type_not_online")
+	ErrNewPersonNotOnline  = errors.New("new_person_not_online")
+	ErrOutsideOnlineWindow = errors.New("outside_online_window")
+	ErrSlotTaken           = errors.New("slot_taken")
+	ErrOfferExpired        = errors.New("offer_expired")
 )

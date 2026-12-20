@@ -39,13 +39,24 @@ type TransitionInput struct {
 	// ByManager is asserted by the host's permission layer; no_show ->
 	// checked_in needs it.
 	ByManager bool
+	// MarkedPaid completes a visit paid at the till before whose sale never
+	// reached the plugin (owner 2026-12-16): a manager only, a signed-in
+	// actor, no sale ref, from any state that still holds its time. The
+	// event's Reason is ReasonMarkedPaid.
+	MarkedPaid bool
 }
+
+// ReasonMarkedPaid is the event reason of a visit marked as paid by hand.
+const ReasonMarkedPaid = "marked_paid_manually"
 
 // Transition moves a to in.To. Validation order: table, correction rules
 // (manager, reason, actor), no_show grace,
 // completed sale ref, then late-cancel flagging. On error the input
 // appointment is returned unchanged with a zero Event.
 func Transition(a Appointment, in TransitionInput, p Policy, ids IDGen) (Appointment, Event, error) {
+	if in.MarkedPaid {
+		return markedPaid(a, in, ids)
+	}
 	if !allowed(a.State, in.To) {
 		return a, Event{}, ErrTransitionNotAllowed
 	}
@@ -90,6 +101,24 @@ func Transition(a Appointment, in TransitionInput, p Policy, ids IDGen) (Appoint
 	return out, ev, nil
 }
 
+func markedPaid(a Appointment, in TransitionInput, ids IDGen) (Appointment, Event, error) {
+	switch {
+	case in.To != Completed || strings.TrimSpace(in.SaleRef) != "":
+		return a, Event{}, ErrInvalid
+	case !a.State.Holds():
+		return a, Event{}, ErrTransitionNotAllowed
+	case !in.ByManager:
+		return a, Event{}, ErrOverrideNotAllowed
+	case in.ActorUserID == "":
+		return a, Event{}, ErrInvalid
+	}
+	out := a
+	out.State, out.SaleRef = Completed, ""
+	ev := Event{ID: ids(), AppointmentID: a.ID, ActorUserID: in.ActorUserID, At: in.Now,
+		Kind: KindStateChange, FromState: a.State, ToState: Completed, Reason: ReasonMarkedPaid}
+	return out, ev, nil
+}
+
 // NewWalkIn turns a draft into a checked-in own walk-in and returns its
 // creation event (FromState "").
 func NewWalkIn(a Appointment, actorUserID string, now time.Time, ids IDGen) (Appointment, Event, error) {
@@ -128,5 +157,19 @@ func Supersede(old Appointment, newStart time.Time, newResourceID, newID string,
 	n.Start = newStart
 	n.End = newStart.Add(old.End.Sub(old.Start))
 	n.Lines = append([]Line(nil), old.Lines...)
+	// Engine v2: the holds move with the visit (same offsets), and the lead
+	// resource's holds go to the new lead; every other resource keeps its
+	// place (a move to another practitioner keeps the room).
+	if len(old.Holds) > 0 {
+		d := newStart.Sub(old.Start)
+		n.Holds = make([]Hold, len(old.Holds))
+		for i, h := range old.Holds {
+			h.Start, h.End = h.Start.Add(d), h.End.Add(d)
+			if h.ResourceID == old.ResourceID {
+				h.ResourceID = newResourceID
+			}
+			n.Holds[i] = h
+		}
+	}
 	return n, nil
 }

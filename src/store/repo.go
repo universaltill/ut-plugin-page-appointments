@@ -10,7 +10,9 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/universaltill/ut-plugin-page-appointments/src/board"
 	"github.com/universaltill/ut-plugin-page-appointments/src/engine"
+	"github.com/universaltill/ut-plugin-page-appointments/src/labels"
 	"github.com/universaltill/ut-plugin-page-appointments/src/money"
 )
 
@@ -65,6 +67,9 @@ type Booking struct {
 	engine.Appointment
 	FirstName string
 	Currency  string
+	// Type is the appointment type code the visit was booked as
+	// (ut-docs#8342, migration 0005); "" for a 0.4 row or none.
+	Type string
 }
 
 // Settings are the shop's scheduling settings (the engine Policy plus the shop
@@ -75,15 +80,41 @@ type Settings struct {
 	RetentionDays int
 	Currency      string
 	// CheckoutHandoff is the dark switch of ut-docs#7115 (setting
-	// checkout_handoff, default off): the sell-screen "Take to till" buttons
+	// checkout_handoff, default on since 2026-12-16): the sell-screen buttons
 	// and the completion on sale.completed.
 	CheckoutHandoff bool
+	// LabelPack is the wording pack the screens use (ut-docs#8354, setting
+	// label_pack, default generic): words only, never data.
+	LabelPack string
+	// BoardNames is how the queue board names a person (ut-docs#8344,
+	// setting board_names): number, initial (default) or first.
+	BoardNames string
+	// Online are the shop's online-booking rules (ut-docs#8342; settings
+	// online_*). The till applies them only to the online channel.
+	Online engine.OnlineRules
+	// BoardRefreshS asks the till to redraw the queue board every N seconds
+	// (setting board_refresh_s; 0 = off, else 3..60). It needs a till whose
+	// view format knows "refresh" (see the build notes): an older till
+	// refuses the whole board document, so it stays off by default.
+	BoardRefreshS int
+	// OfferTTLMin is how long a waitlist offer stays open (setting
+	// offer_ttl_min, default 15, 1..1440).
+	OfferTTLMin int
 }
+
+// DefaultOfferTTLMin is the default life of a waitlist offer.
+const DefaultOfferTTLMin = 15
 
 // DefaultSettings are the documented defaults (UK shop).
 func DefaultSettings() Settings {
 	return Settings{Policy: engine.DefaultPolicy(), ShopZone: "Europe/London",
-		RetentionDays: DefaultRetentionDays, Currency: "GBP"}
+		RetentionDays: DefaultRetentionDays, Currency: "GBP",
+		LabelPack: labels.Default, BoardNames: string(board.Initial),
+		Online:      engine.OnlineRules{LeadMin: 60, HorizonDays: 60, NewPersonsOnline: true},
+		OfferTTLMin: DefaultOfferTTLMin,
+		// On since core's overlay-only page (ut-docs#7487) and one line per
+		// basket ref: the reasons it was dark are gone (owner 2026-12-16).
+		CheckoutHandoff: true}
 }
 
 // Location loads the shop zone.
@@ -102,7 +133,7 @@ func (s Settings) Location() (*time.Location, error) {
 func (r *Repository) SaveResource(ctx context.Context, rec ResourceRecord) error {
 	rec.DisplayName = strings.TrimSpace(rec.DisplayName)
 	n := utf8.RuneCountInString(rec.DisplayName)
-	if rec.ID == "" || n < 1 || n > 80 || (rec.Kind != "staff" && rec.Kind != "chair") {
+	if rec.ID == "" || n < 1 || n > 80 || !ValidKind(rec.Kind) {
 		return ErrInvalidInput
 	}
 	status := "inactive"
@@ -229,6 +260,17 @@ func (r *Repository) Resources(ctx context.Context) ([]ResourceRecord, error) {
 			out[i].TimeOff = append(out[i].TimeOff, engine.TimeOff{From: t.From, To: t.To, Reason: t.Reason})
 		}
 	}
+	trows, err := query(ctx, r.db, SQLListResourceTiming)
+	if err != nil {
+		return nil, err
+	}
+	for _, w := range trows {
+		if i, ok := idx[w.str("id")]; ok {
+			if err := decodeTiming(w.str("breaks"), w.str("rota"), &out[i].Resource); err != nil {
+				return nil, err
+			}
+		}
+	}
 	return out, nil
 }
 
@@ -253,9 +295,13 @@ func (r *Repository) SaveService(ctx context.Context, s engine.Service) error {
 	if s.SKU == "" || s.DurationMin <= 0 || s.BufferMin < 0 {
 		return ErrInvalidInput
 	}
+	segs, reqs, err := encodeServiceTiming(s)
+	if err != nil {
+		return err
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if _, err := r.db.Exec(ctx, SQLUpsertService, s.SKU, s.DurationMin, s.BufferMin, b2i(s.All), b2i(s.Active)); err != nil {
+	if _, err := r.db.Exec(ctx, SQLUpsertService, s.SKU, s.DurationMin, s.BufferMin, b2i(s.All), b2i(s.Active), segs, reqs); err != nil {
 		return err
 	}
 	if _, err := r.db.Exec(ctx, SQLDeleteServiceResource, s.SKU); err != nil {
@@ -291,8 +337,12 @@ func (r *Repository) Services(ctx context.Context) ([]engine.Service, error) {
 	idx := map[string]int{}
 	for _, w := range rows {
 		idx[w.str("sku")] = len(out)
-		out = append(out, engine.Service{SKU: w.str("sku"), DurationMin: int(w.i64("duration_min")),
-			BufferMin: int(w.i64("buffer_min")), All: w.flag("all_resources"), Active: w.flag("active")})
+		svc := engine.Service{SKU: w.str("sku"), DurationMin: int(w.i64("duration_min")),
+			BufferMin: int(w.i64("buffer_min")), All: w.flag("all_resources"), Active: w.flag("active")}
+		if err := decodeServiceTiming(w.str("segments"), w.str("requires"), &svc); err != nil {
+			return nil, err
+		}
+		out = append(out, svc)
 	}
 	for _, s := range srows {
 		if i, ok := idx[s.str("sku")]; ok {
@@ -333,6 +383,22 @@ func (r *Repository) Settings(ctx context.Context) (Settings, error) {
 			s.AllowDoubleBooking = v == "1"
 		case "checkout_handoff":
 			s.CheckoutHandoff = v == "1"
+		case "label_pack":
+			s.LabelPack = v
+		case "board_names":
+			s.BoardNames = v
+		case "online_lead_min":
+			s.Online.LeadMin = n
+		case "online_horizon_days":
+			s.Online.HorizonDays = n
+		case "online_auto_confirm":
+			s.Online.AutoConfirm = v == "1"
+		case "online_new_persons":
+			s.Online.NewPersonsOnline = v == "1"
+		case "board_refresh_s":
+			s.BoardRefreshS = n
+		case "offer_ttl_min":
+			s.OfferTTLMin = n
 		}
 	}
 	return s, nil
@@ -351,6 +417,35 @@ func (r *Repository) SettingStored(ctx context.Context, key string) (bool, error
 		}
 	}
 	return false, nil
+}
+
+// calPrefPrefix keys a sign-in's last calendar choice ("<view>|<person>").
+const calPrefPrefix = "calpref:"
+
+// CalPref is a sign-in's last calendar choice ("" none).
+func (r *Repository) CalPref(ctx context.Context, userID string) (string, error) {
+	rows, err := query(ctx, r.db, SQLListSettings)
+	if err != nil {
+		return "", err
+	}
+	for _, w := range rows {
+		if w.str("key") == calPrefPrefix+userID {
+			return w.str("value"), nil
+		}
+	}
+	return "", nil
+}
+
+// SaveCalPref stores a sign-in's calendar choice (at most 128 bytes; a user
+// id of at most 64).
+func (r *Repository) SaveCalPref(ctx context.Context, userID, value string) error {
+	if userID == "" || len(userID) > 64 || len(value) > 128 {
+		return ErrInvalidInput
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	_, err := r.db.Exec(ctx, SQLUpsertSetting, calPrefPrefix+userID, value)
+	return err
 }
 
 // SeedCurrency stores the currency only when none was saved: the till's
@@ -379,12 +474,23 @@ func (r *Repository) SaveSettings(ctx context.Context, s Settings) error {
 	if _, err := s.Location(); err != nil || s.ShopZone == "" || len(s.Currency) != 3 {
 		return ErrInvalidInput
 	}
+	if !labels.Valid(s.LabelPack) || !board.ValidMode(s.BoardNames) {
+		return ErrInvalidInput
+	}
+	if s.Online.LeadMin < 0 || s.Online.LeadMin > 60*24*30 || s.Online.HorizonDays < 0 || s.Online.HorizonDays > 366 ||
+		(s.BoardRefreshS != 0 && (s.BoardRefreshS < 3 || s.BoardRefreshS > 60)) || s.OfferTTLMin < 1 || s.OfferTTLMin > 1440 {
+		return ErrInvalidInput
+	}
 	kv := [][2]string{
 		{"shop_zone", s.ShopZone}, {"currency", s.Currency},
 		{"retention_days", strconv.Itoa(s.RetentionDays)}, {"slot_step_min", strconv.Itoa(s.SlotStepMin)},
 		{"no_show_grace_min", strconv.Itoa(s.NoShowGraceMin)}, {"late_cancel_hours", strconv.Itoa(s.LateCancelHours)},
 		{"overrun_min", strconv.Itoa(s.OverrunMin)}, {"allow_double_booking", strconv.Itoa(b2i(s.AllowDoubleBooking))},
 		{"checkout_handoff", strconv.Itoa(b2i(s.CheckoutHandoff))},
+		{"label_pack", s.LabelPack}, {"board_names", s.BoardNames},
+		{"online_lead_min", strconv.Itoa(s.Online.LeadMin)}, {"online_horizon_days", strconv.Itoa(s.Online.HorizonDays)},
+		{"online_auto_confirm", strconv.Itoa(b2i(s.Online.AutoConfirm))}, {"online_new_persons", strconv.Itoa(b2i(s.Online.NewPersonsOnline))},
+		{"board_refresh_s", strconv.Itoa(s.BoardRefreshS)}, {"offer_ttl_min", strconv.Itoa(s.OfferTTLMin)},
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -405,6 +511,8 @@ type NewBooking struct {
 	FirstName   string
 	ActorUserID string
 	Override    *engine.Override
+	// Type is the appointment type code (engine v2), "" for none.
+	Type string
 }
 
 func (r *Repository) validateLines(a engine.Appointment) error {
@@ -464,7 +572,10 @@ func (r *Repository) Create(ctx context.Context, nb NewBooking) (Booking, error)
 		created = engine.Event{ID: r.ids(), AppointmentID: a.ID, ActorUserID: nb.ActorUserID, At: now,
 			Kind: engine.KindStateChange, ToState: engine.Booked}
 	}
-	b := Booking{Appointment: a, FirstName: name, Currency: set.Currency}
+	if err := validType(nb.Type); err != nil {
+		return Booking{}, err
+	}
+	b := Booking{Appointment: a, FirstName: name, Currency: set.Currency, Type: nb.Type}
 	if provided {
 		if existing, found, err := r.existingForCreate(ctx, b); err != nil || found {
 			return existing, err
@@ -484,7 +595,8 @@ func (r *Repository) existingForCreate(ctx context.Context, b Booking) (Booking,
 	switch {
 	case err == nil:
 		if cur.ResourceID == b.ResourceID && cur.Start.Equal(b.Start) && cur.End.Equal(b.End) &&
-			cur.BufferMin == b.BufferMin && cur.WalkIn == b.WalkIn && sameLines(cur.Lines, b.Lines) {
+			cur.BufferMin == b.BufferMin && cur.WalkIn == b.WalkIn && sameLines(cur.Lines, b.Lines) &&
+			sameHolds(cur.Holds, b.Holds) && cur.Type == b.Type {
 			return cur, true, nil
 		}
 		return Booking{}, false, ErrIDExists
@@ -499,6 +611,14 @@ func (r *Repository) existingForCreate(ctx context.Context, b Booking) (Booking,
 	if len(orphan.Lines) > 0 && !sameLines(orphan.Lines, b.Lines) {
 		return Booking{}, false, ErrIDExists
 	}
+	if err := r.loadHolds(ctx, &orphan); err != nil {
+		return Booking{}, false, err
+	}
+	// holds are written in hold_no order, so a crash leaves a prefix; the
+	// retry fills the rest (INSERT OR IGNORE)
+	if len(orphan.Holds) > len(b.Holds) || !sameHolds(orphan.Holds, b.Holds[:len(orphan.Holds)]) {
+		return Booking{}, false, ErrIDExists
+	}
 	return Booking{}, false, nil
 }
 
@@ -509,7 +629,7 @@ func sameLines(a, b []engine.Line) bool {
 	for i := range a {
 		x, y := a[i], b[i]
 		if x.SKU != y.SKU || x.Name != y.Name || x.Qty != y.Qty || x.Amount.Minor() != y.Amount.Minor() ||
-			x.DurationMin != y.DurationMin || x.BufferMin != y.BufferMin {
+			x.DurationMin != y.DurationMin || x.BufferMin != y.BufferMin || !sameSegments(x.Segments, y.Segments) {
 			return false
 		}
 	}
@@ -520,7 +640,7 @@ func sameLines(a, b []engine.Line) bool {
 // writes the booking. The caller holds r.mu.
 func (r *Repository) insertChecked(ctx context.Context, b Booking, set Settings, ov *engine.Override, created engine.Event) (Booking, error) {
 	hold := b.End.Add(time.Duration(b.BufferMin) * time.Minute)
-	existing, err := r.listCurrent(ctx, b.Start, hold, b.ResourceID)
+	existing, err := r.listCurrent(ctx, b.Start, hold, scope(b.Appointment))
 	if err != nil {
 		return Booking{}, err
 	}
@@ -541,8 +661,25 @@ func (r *Repository) insertChecked(ctx context.Context, b Booking, set Settings,
 // after the row leaves a booking with missing events, which Reconcile
 // repairs. The caller holds r.mu.
 func (r *Repository) writeBooking(ctx context.Context, b Booking, events []engine.Event) error {
+	if err := validType(b.Type); err != nil {
+		return err
+	}
+	if err := validHolds(b.Appointment); err != nil {
+		return err
+	}
 	for i, l := range b.Lines {
-		if _, err := r.db.Exec(ctx, SQLInsertLine, b.ID, i, l.SKU, l.Name, l.Qty, l.Amount.Minor(), l.DurationMin, l.BufferMin); err != nil {
+		segs, err := encodeSegments(l.Segments)
+		if err != nil {
+			return err
+		}
+		if _, err := r.db.Exec(ctx, SQLInsertLine, b.ID, i, l.SKU, l.Name, l.Qty, l.Amount.Minor(), l.DurationMin, l.BufferMin, segs); err != nil {
+			return err
+		}
+	}
+	// Holds next, still before the row (the commit point): the guarded
+	// insert below reads them as the candidate's own.
+	for i, h := range b.Holds {
+		if _, err := r.db.Exec(ctx, SQLInsertHold, b.ID, i, h.ResourceID, h.Kind, string(h.Segment), h.Start.Unix(), h.End.Unix()); err != nil {
 			return err
 		}
 	}
@@ -557,7 +694,7 @@ func (r *Repository) writeBooking(ctx context.Context, b Booking, events []engin
 	}
 	n, err := r.db.Exec(ctx, q, b.ID, b.OriginTillID, b.Source, b.ResourceID,
 		b.Start.Unix(), b.End.Unix(), b.BufferMin, b2i(b.WalkIn), string(b.State), b.FirstName, b.Currency,
-		b.SaleRef, b2i(b.LateCancel), b.SupersedesID, b.CreatedAt.Unix())
+		b.SaleRef, b2i(b.LateCancel), b.SupersedesID, b.CreatedAt.Unix(), b.Type)
 	if err != nil {
 		if b.SupersedesID != "" && isUnique(err) {
 			return ErrNotCurrent // a concurrent move already superseded the row
@@ -687,7 +824,7 @@ func (r *Repository) Reschedule(ctx context.Context, id string, newStart time.Ti
 	n.CreatedAt = now // Supersede keeps the old CreatedAt; a reschedule is created now
 	created := engine.Event{ID: r.ids(), AppointmentID: n.ID, ActorUserID: actorUserID, At: now,
 		Kind: engine.KindStateChange, ToState: n.State}
-	return r.insertChecked(ctx, Booking{Appointment: n, FirstName: old.FirstName, Currency: old.Currency}, set, ov, created)
+	return r.insertChecked(ctx, Booking{Appointment: n, FirstName: old.FirstName, Currency: old.Currency, Type: old.Type}, set, ov, created)
 }
 
 // Transition applies an engine transition to a current appointment. The state
@@ -724,7 +861,7 @@ func (r *Repository) Transition(ctx context.Context, id string, in engine.Transi
 		// the slot meanwhile is recorded as a conflict_override event with the
 		// manager's reason, whatever the double-booking setting (the engine
 		// already required the manager, the reason and the actor).
-		existing, err := r.listCurrent(ctx, out.Start, out.End.Add(time.Duration(out.BufferMin)*time.Minute), out.ResourceID)
+		existing, err := r.listCurrent(ctx, out.Start, out.End.Add(time.Duration(out.BufferMin)*time.Minute), scope(out))
 		if err != nil {
 			return Booking{}, err
 		}
@@ -768,6 +905,9 @@ func (r *Repository) get(ctx context.Context, id string) (Booking, error) {
 	if err := r.loadLines(ctx, &b); err != nil {
 		return Booking{}, err
 	}
+	if err := r.loadHolds(ctx, &b); err != nil {
+		return Booking{}, err
+	}
 	return b, nil
 }
 
@@ -788,8 +928,13 @@ func (r *Repository) loadLines(ctx context.Context, b *Booking) error {
 	}
 	b.Lines = make([]engine.Line, 0, len(rows))
 	for _, w := range rows {
+		segs, err := decodeSegments(w.str("segments"))
+		if err != nil {
+			return err
+		}
 		b.Lines = append(b.Lines, engine.Line{SKU: w.str("sku"), Name: w.str("name_snapshot"), Qty: int(w.i64("qty")),
-			Amount: money.FromMinor(w.i64("amount_minor")), DurationMin: int(w.i64("duration_min")), BufferMin: int(w.i64("buffer_min"))})
+			Amount: money.FromMinor(w.i64("amount_minor")), DurationMin: int(w.i64("duration_min")), BufferMin: int(w.i64("buffer_min")),
+			Segments: segs})
 	}
 	return nil
 }
@@ -803,7 +948,7 @@ func toBooking(w row) Booking {
 			SaleRef: w.str("sale_ref"), LateCancel: w.flag("late_cancel"), SupersedesID: w.str("supersedes_id"),
 			CreatedAt: time.Unix(w.i64("created_at"), 0).UTC(),
 		},
-		FirstName: w.str("client_first_name"), Currency: w.str("currency"),
+		FirstName: w.str("client_first_name"), Currency: w.str("currency"), Type: w.str("appt_type"),
 	}
 }
 
@@ -817,6 +962,24 @@ func (r *Repository) listCurrent(ctx context.Context, from, to time.Time, resour
 	out := make([]Booking, len(rows))
 	for i, w := range rows {
 		out[i] = toBooking(w)
+	}
+	if len(out) == 0 {
+		return out, nil
+	}
+	// One query for the holds of every listed row (no N+1): a v2 row without
+	// its holds would look like a 0.4 row and hide its room.
+	hrows, err := query(ctx, r.db, SQLListHoldsWindow, from.Unix(), to.Unix(), resourceID)
+	if err != nil {
+		return nil, err
+	}
+	idx := make(map[string]int, len(out))
+	for i, b := range out {
+		idx[b.ID] = i
+	}
+	for _, w := range hrows {
+		if i, ok := idx[w.str("appointment_id")]; ok {
+			out[i].Holds = append(out[i].Holds, toHold(w))
+		}
 	}
 	return out, nil
 }

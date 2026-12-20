@@ -44,6 +44,7 @@ type ActionRequest struct {
 	Action   string         `json:"action"`
 	Form     map[string]any `json:"form"`
 	Invalid  []string       `json:"invalid"`
+	Row      string         `json:"row,omitempty"`
 	Locale   string         `json:"locale"`
 	Operator *Operator      `json:"operator"`
 }
@@ -57,6 +58,9 @@ type Handler struct {
 	Repo   *store.Repository
 	NewID  engine.IDGen
 	Prices PriceLookup // optional; nil shows no price
+	// Names is the catalogue name of a service SKU (optional; nil or not
+	// found shows the code).
+	Names func(sku string) (string, bool)
 	// CanAdmin decides whether the operator may use the admin pages. When it
 	// is nil the handler fails closed with DefaultCanAdmin: no operator
 	// (sign-in off) or a manager, admin or owner role.
@@ -66,13 +70,15 @@ type Handler struct {
 // Error codes shown to the operator; each has a key
 // appointments.admin.error.<code> in locales/en.json.
 var errorCodes = map[error]string{
-	store.ErrInvalidInput:   "invalid_input",
-	store.ErrNameChars:      "name_chars",
-	store.ErrNameTooLong:    "name_too_long",
-	store.ErrTimeOffReason:  "time_off_reason",
-	store.ErrRetentionRange: "retention_range",
-	store.ErrNotFound:       "not_found",
-	engine.ErrInvalidPolicy: "invalid_policy",
+	store.ErrInvalidInput:    "invalid_input",
+	store.ErrNameChars:       "name_chars",
+	store.ErrNameTooLong:     "name_too_long",
+	store.ErrTimeOffReason:   "time_off_reason",
+	store.ErrRetentionRange:  "retention_range",
+	store.ErrNotFound:        "not_found",
+	store.ErrServiceNoPerson: "service_no_person",
+	ErrRotaExists:            "rota_exists",
+	engine.ErrInvalidPolicy:  "invalid_policy",
 }
 
 // ErrorKey is the locale key for an error.
@@ -150,7 +156,19 @@ func (h *Handler) HandleAction(ctx context.Context, req ActionRequest) (Response
 	case ActShowResource:
 		resource = f.str("resource")
 	case ActSaveService:
+		resource = f.str("sku")
 		err = h.saveService(ctx, f)
+	case ActEditService:
+		resource = strings.TrimPrefix(req.Row, "s")
+		if !strings.HasPrefix(req.Row, "s") || !skuPattern.MatchString(resource) {
+			resource, err = "", store.ErrInvalidInput
+		} else {
+			doc, berr := h.build(ctx, req.View, req.Locale, resource, nil)
+			if berr != nil {
+				return Response{}, berr
+			}
+			return docResp(doc), nil
+		}
 	case ActShowHours:
 		resource = f.str("resource")
 	case ActAddHours:
@@ -159,14 +177,43 @@ func (h *Handler) HandleAction(ctx context.Context, req ActionRequest) (Response
 	case ActClearHours:
 		resource = f.str("resource")
 		err = h.clearHours(ctx, f)
+	case ActAddBreak, ActClearBreaks, ActStartRota, ActAddRotaHours, ActClearRotaDay, ActStopRota:
+		resource = f.str("resource")
+		err = map[string]func(context.Context, formValues) error{
+			ActAddBreak: h.addBreak, ActClearBreaks: h.clearBreaks, ActStartRota: h.startRota,
+			ActAddRotaHours: h.addRotaHours, ActClearRotaDay: h.clearRotaDay, ActStopRota: h.stopRota,
+		}[req.Action](ctx, f)
 	case ActAddTimeOff:
 		err = h.addTimeOff(ctx, f)
 	case ActRemoveTimeOff:
 		err = h.Repo.DeleteTimeOff(ctx, f.str("entry"))
 	case ActSaveSettings:
 		err = h.saveSettings(ctx, f)
+	case ActSaveType:
+		err = h.saveType(ctx, f)
+	case ActAddBlock:
+		err = h.addBlock(ctx, f)
+	case ActRemoveBlock:
+		err = h.Repo.DeleteBlock(ctx, f.str("entry"))
 	default:
+		if rest, ok := strings.CutPrefix(req.Action, ActSaveDoes+"_"); ok {
+			err = h.saveDoes(ctx, rest, f)
+			break
+		}
+		if r, handled, herr := h.hoursRowAction(ctx, req.Action, f); handled {
+			resource, err = r, herr
+			break
+		}
 		return h.answer(ctx, req.View, req.Locale, "", errors.New("unknown"), "appointments.admin.error.unknown")
+	}
+	var he *hoursError
+	if errors.As(err, &he) {
+		n := Notice{Type: "notice", Level: "error", Text: L(he.text(req.Locale))}
+		doc, berr := h.build(ctx, req.View, req.Locale, resource, &n)
+		if berr != nil {
+			return Response{}, berr
+		}
+		return docResp(doc), nil
 	}
 	if err != nil {
 		return h.answer(ctx, req.View, req.Locale, resource, err, ErrorKey(err))
@@ -296,17 +343,21 @@ func (h *Handler) saveService(ctx context.Context, f formValues) error {
 		return err
 	}
 	svc := engine.Service{SKU: sku, DurationMin: dur, BufferMin: buf, All: f.flag("all_resources"), Active: f.flag("active")}
+	if err := serviceTiming(f, &svc); err != nil {
+		return err
+	}
 	if !svc.All {
 		rs, err := h.Repo.Resources(ctx)
 		if err != nil {
 			return err
 		}
-		for _, r := range resourceToggles(rs) {
+		for _, r := range resourceToggles(servers(rs)) {
 			if f.flag(r.field) {
 				svc.ResourceIDs = append(svc.ResourceIDs, r.id)
 			}
 		}
 	}
+	syncPerson(&svc)
 	return h.Repo.SaveService(ctx, svc)
 }
 
@@ -335,8 +386,15 @@ func (h *Handler) addHours(ctx context.Context, f formValues) error {
 	if err != nil {
 		return err
 	}
+	if end == 0 { // 00:00 as an end is midnight
+		end = 24 * 60
+	}
 	hours := rec.WorkingHours
-	hours[d] = append(append([]engine.Window(nil), hours[d]...), engine.Window{StartMin: start, EndMin: end})
+	nw := engine.Window{StartMin: start, EndMin: end}
+	if err := checkDayWindow(d, nw, hours[d], -1); err != nil {
+		return err
+	}
+	hours[d] = append(append([]engine.Window(nil), hours[d]...), nw)
 	return h.Repo.SetWorkingHours(ctx, rec.ID, hours)
 }
 
@@ -399,6 +457,32 @@ func (h *Handler) saveSettings(ctx context.Context, f formValues) error {
 	cur.CheckoutHandoff = f.flag("checkout_handoff")
 	cur.ShopZone = f.str("shop_zone")
 	cur.Currency = strings.ToUpper(f.str("currency"))
+	// an older form without the display fields keeps the stored values
+	if v := f.str("label_pack"); v != "" {
+		cur.LabelPack = v
+	}
+	if v := f.str("board_names"); v != "" {
+		cur.BoardNames = v
+	}
+	// engine v2 fields (0.6.0); an older form without them keeps the stored
+	// values
+	if _, ok := f.m["online_lead_min"]; ok {
+		for _, p := range []struct {
+			field string
+			dst   *int
+		}{
+			{"online_lead_min", &cur.Online.LeadMin}, {"online_horizon_days", &cur.Online.HorizonDays},
+			{"board_refresh_s", &cur.BoardRefreshS}, {"offer_ttl_min", &cur.OfferTTLMin},
+		} {
+			n, err := f.intv(p.field)
+			if err != nil {
+				return err
+			}
+			*p.dst = n
+		}
+		cur.Online.AutoConfirm = f.flag("online_auto_confirm")
+		cur.Online.NewPersonsOnline = f.flag("online_new_persons")
+	}
 	return h.Repo.SaveSettings(ctx, cur)
 }
 

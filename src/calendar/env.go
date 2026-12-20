@@ -7,7 +7,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/universaltill/ut-plugin-page-appointments/src/board"
 	"github.com/universaltill/ut-plugin-page-appointments/src/engine"
+	"github.com/universaltill/ut-plugin-page-appointments/src/labels"
 )
 
 // env is everything one ask needs, loaded once.
@@ -22,6 +24,31 @@ type env struct {
 	now      time.Time
 	op       *Operator
 	viewName string
+	// pack and mode are the shop's display settings (DisplayPrefs).
+	pack labels.Pack
+	mode board.Mode
+	// refreshS is the board's redraw timer (Prefs.BoardRefreshS).
+	refreshS int
+	// me is the person linked to the signed-in operator (StaffLinker), nil
+	// when none; scoped: a non-manager linked to a person, who sees and acts
+	// on that person's bookings only (booking calendar 2026-12-17).
+	me       *Staff
+	mineOnly bool
+	// fromCal: this ask continues a booking started on the calendar grid,
+	// so a saved booking lands back on the calendar.
+	fromCal bool
+	// lenOpen is the booking whose Change length section is open (the
+	// stepper is folded away otherwise); panelNotes are the answer's notices
+	// drawn inside the booking's panel, under its actions.
+	lenOpen    string
+	panelNotes []Component
+	// panelTop are notices drawn first in the panel (a refused length)
+	panelTop []Component
+	// custOn caches CustomerLinker.CustomersOn for this ask (nil: not asked).
+	custOn *bool
+	// custOpen is the booking whose customer picker is open in the panel
+	// (folded to one line "Customer: Lee · Change" otherwise, tester round 3).
+	custOpen string
 }
 
 func (d Deps) load(a Ask) (*env, error) {
@@ -52,8 +79,19 @@ func (d Deps) load(a Ask) (*env, error) {
 	if i := strings.IndexAny(loc2, "-_"); i > 0 {
 		loc2 = loc2[:i]
 	}
-	return &env{deps: d, shop: shop, loc: loc, staff: staff, services: svcs, policy: pol,
-		t: tr{locale: loc2}, now: a.Now.UTC(), op: a.Operator, viewName: a.View}, nil
+	prefs := Prefs{}
+	if dp, ok := d.Store.(DisplayPrefs); ok {
+		if prefs, err = dp.Display(); err != nil {
+			return nil, err
+		}
+	}
+	e := &env{deps: d, shop: shop, loc: loc, staff: staff, services: svcs, policy: pol,
+		t: tr{locale: loc2}, now: a.Now.UTC(), op: a.Operator, viewName: a.View,
+		pack: labels.Get(prefs.LabelPack), mode: board.ParseMode(prefs.BoardNames), refreshS: prefs.BoardRefreshS}
+	if err := e.loadMe(); err != nil {
+		return nil, err
+	}
+	return e, nil
 }
 
 func (e *env) date(t time.Time) engine.Date {
@@ -110,7 +148,29 @@ func (e *env) weekday(d engine.Date) string {
 
 func (e *env) dateLabel(d engine.Date) string { return e.weekday(d) + " " + isoDate(d) }
 
-func (e *env) span(b Booking) string { return e.hm(b.Start) + "-" + e.hm(b.End) }
+// shortDate is a civil date the way people read it: "Wed 14 Jan" (localized
+// weekday and month names, no ISO date).
+func (e *env) shortDate(d engine.Date) string {
+	return e.t.s("appt.cal.d_date", e.weekday(d), d.D, e.t.s(fmt.Sprintf("appt.cal.mons.%d", int(d.M))))
+}
+
+func (e *env) span(b Booking) string { return e.ltr(e.hm(b.Start) + "-" + e.hm(b.End)) }
+
+// rtlLangs are the right-to-left languages the till ships or may ship.
+var rtlLangs = map[string]bool{"ar": true, "fa": true, "he": true, "ur": true, "ps": true, "ckb": true, "yi": true, "dv": true, "sd": true, "ug": true}
+
+// ltr isolates a time or a time range (digits and a dash) as left-to-right
+// text in a right-to-left language (U+2066 LRI ... U+2069 PDI), so
+// "11:00-11:30" never reads "11:30-11:00" (tester round 3, Persian). Other
+// languages get the text unchanged.
+func (e *env) ltr(s string) string { return ltrIn(e.t.locale, s) }
+
+func ltrIn(locale, s string) string {
+	if !rtlLangs[locale] {
+		return s
+	}
+	return "\u2066" + s + "\u2069"
+}
 
 func (e *env) staffByID(id string) (Staff, bool) {
 	for _, s := range e.staff {
@@ -138,10 +198,15 @@ func (e *env) staffName(id string) string {
 }
 
 func (e *env) clientName(b Booking) string {
-	if b.FirstName == "" {
-		return e.t.s("appt.cal.walkin_client")
+	switch {
+	case b.CustomerName != "":
+		return b.CustomerName // core's first name of the linked customer
+	case b.FirstName != "":
+		return b.FirstName
+	case b.CustomerRef != "":
+		return e.t.s("appt.cal.cust.linked_noname")
 	}
-	return b.FirstName
+	return e.wordS(labels.Walkin)
 }
 
 func (e *env) serviceNames(b Booking) string {
@@ -167,9 +232,6 @@ func token(id string) string {
 
 func untoken(t string) string { return strings.ReplaceAll(t, "_", "-") }
 
-// holdEnd is the end of the time an appointment occupies.
-func holdEnd(b Booking) time.Time { return b.End.Add(time.Duration(b.BufferMin) * time.Minute) }
-
 // sortBookings orders by start, then id, so output never depends on the store.
 func sortBookings(bs []Booking) {
 	sort.SliceStable(bs, func(i, j int) bool {
@@ -180,8 +242,10 @@ func sortBookings(bs []Booking) {
 	})
 }
 
-// overlapping returns the ids of holding bookings that overlap another
-// holding booking of the same resource (a stored double booking).
+// overlapping returns the ids of holding bookings that share a resource at
+// some instant with another holding booking (a stored double booking). It
+// reads the holds (engine v2), so a second client in a processing gap is not
+// flagged and two visits in one room are.
 func overlapping(bs []Booking) map[string]bool {
 	out := map[string]bool{}
 	for i, a := range bs {
@@ -189,8 +253,7 @@ func overlapping(bs []Booking) map[string]bool {
 			continue
 		}
 		for _, b := range bs[i+1:] {
-			if b.ResourceID == a.ResourceID && b.State.Holds() &&
-				a.Start.Before(holdEnd(b)) && b.Start.Before(holdEnd(a)) {
+			if b.State.Holds() && engine.Overlap(a.Appointment, b.Appointment) {
 				out[a.ID], out[b.ID] = true, true
 			}
 		}

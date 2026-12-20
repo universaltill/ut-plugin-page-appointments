@@ -88,3 +88,34 @@ func p0(t *testing.T, s string) time.Time {
 	}
 	return v
 }
+
+// Hand test round 3 (2026-12-16): the replica (the read-only copy on other
+// tills) uses the main till's label pack, carried in the snapshot: a clinic
+// replica says Patient / Treatment and the clinic's walk-in word, not the
+// neutral Name / Service. An older snapshot without a pack, or an unknown
+// pack, uses the default pack.
+func TestReplica_UsesTheSnapshotLabelPack(t *testing.T) {
+	now := time.Date(2026, 11, 28, 9, 20, 0, 0, time.UTC)
+	p := replicaPayload(t, "2026-11-28T09:15:00Z")
+	p.Pack = "clinic"
+	s := replicaText(t, ReplicaDocument(p, true, ReplicaAsk{Now: now}))
+	for _, want := range []string{"appointments.label.clinic.person", "appointments.label.clinic.service"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("clinic replica lacks %s: %s", want, s)
+		}
+	}
+	if strings.Contains(s, "appt.cal.col_client") || strings.Contains(s, "appt.cal.col_service") {
+		t.Errorf("clinic replica still uses the neutral columns: %s", s)
+	}
+	next := replicaText(t, ReplicaDocument(p, true, ReplicaAsk{Now: now, Action: "day_20261129"}))
+	if !strings.Contains(next, `"Unbooked visit"`) {
+		t.Errorf("walk-in word: %s", next)
+	}
+	for _, pack := range []string{"", "nope"} {
+		p.Pack = pack
+		s := replicaText(t, ReplicaDocument(p, true, ReplicaAsk{Now: now}))
+		if !strings.Contains(s, "appointments.label.generic.person") {
+			t.Errorf("pack %q: %s", pack, s)
+		}
+	}
+}

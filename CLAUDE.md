@@ -7,11 +7,57 @@ writer). Manifest contract: ut-docs `reference/plugin-manifest.md`.
 
 ## Layout
 - `src/engine` — pure scheduling core (availability, conflicts, state machine,
-  walk-in queue, deposit arithmetic). `src/money` — vendored copy of core's
+  walk-in queue incl. `EstimateVisit` for a whole v2 visit, deposit
+  arithmetic, `PublicAvailability`: the no-personal-data free/busy snapshot
+  for online booking, vectors in `testdata/public_availability_v1.json`). `src/money` — vendored copy of core's
   `internal/money` (source file and commit are named in its package comment).
 - `src/snapshot` — pure builder of the read-only `calendar` snapshot the main
   till publishes to replicas (ut-docs design 7207): closed key set, 60 KiB cap.
   Wired in `src/app/snapshot.go` (publish on change and on the 15-minute tick) and `src/calendar/replica.go` (read-only replica page).
+- `src/board` — pure builder of the queue board snapshot (ut-docs#8344): ticket
+  numbers and, per setting, initials or first names only; 8 KiB cap. Drawn by
+  `src/calendar/board.go` (view `appointments.board`, read-only; optional timed
+  `refresh` from setting `board_refresh_s`, needs a till that knows it).
+- Engine v2 on the till: `src/calendar/booking.go` searches with
+  `engine.VisitAvailability`; `src/calendar/waitlist.go` is the waiting list
+  (view `appointments.waitlist`); `src/adapter/v2.go` implements
+  `calendar.SlotRuler` and `calendar.Waitlister` on migration 0005.
+- Calendar (0.8.0): `src/calendar/grid.go` is the pure grid model (an axis
+  of minutes from a whole hour, a column per person in Day or per day in Week,
+  bookings as spans with light buffer/processing parts, shades for closed
+  time, breaks, time off and time still kept; DST-safe). `src/calendar/calview.go`
+  emits core's `toolbar`, `time_grid` and `month_grid` (ADR-0121 s7 addendum):
+  core draws; free slots come only from the engine (`freeStarts`, the chosen
+  service's length), and New booking / save search again. State is in the URL
+  (`view`, `date`, `staff`, `svc`) and in `cal*_<m>_<yyyymmdd>_<who>` actions;
+  a flow started on the calendar carries `k_` on its actions so it returns
+  there. The last choice per sign-in is `calendar.CalPrefs` (settings key
+  `calpref:<user>`). There is no day list (removed, owner 2026-12-16): the
+  walk-in queue is on the Walk-ins and waiting list page (`waitlist.go`,
+  `walkinsDocument`); `view=list` and `day_`/`today` just draw the calendar.
+  One booking's length: `length.go` (panel stepper, grid drag via
+  `resize_action`, `engine.Resized` + `engine.LongestVisit`). Who does what:
+  `engine.DoneBy`, admin page `appointments.whodoes` (`src/admin/services.go`).
+- One tile (owner 2026-12-16): the manifest has ONE menu page, Appointments
+  (`calendar`, view `appointments.day`, icon `calendar`), the overlay-only
+  `till` page and the sale-screen button `open-today`. Every other screen is a
+  section of that page (`src/app/sections.go`): GET `tab`/`sub` params pick
+  it, posted actions carry `z<code>_`, and a slim navigation toolbar heads
+  each one by role (linked staff: calendar only; managers: Services, Team,
+  Settings too). A customer screen opens the board at `?tab=board`.
+  Sign-in links (migration 0007, `calendar.StaffLinker`, `src/calendar/links.go`):
+  a manager links a person to a till sign-in from `users.list.v1` (view:users;
+  never the `kiosk` sign-in); a linked non-manager sees only that person's
+  bookings everywhere in the calendar (`env.mineOnly`, `mineOK`).
+- `src/labels` — vertical label packs (ut-docs#8354): neutral nouns and states
+  mapped to locale keys per pack. Vertical words live only in `locales/`;
+  `labels_test.go` guards `src/engine` and `src/store`, and keeps
+  Staff/Client words out of the calendar's `appt.cal.*` text (screens draw
+  the pack's words through `env.word`). Who serves is `calendar.env.isWho`
+  (people only; chairs only in a person-less 0.4 shop).
+- `src/contract` — pure appointment-v2 contract: wire shapes, v1/v2
+  negotiation and downgrade, neutral kinds, extension-field declarations
+  (sensitivity `health`/`special` refused; also a CHECK in migration 0005).
 - `src/store` — repository over a small `DB` interface, migrations
   (`src/store/migrations`, copied to `db/migrations` in the artifact), purge,
   queue, completion outbox, settings (incl. the dark `checkout_handoff`
@@ -30,11 +76,26 @@ writer). Manifest contract: ut-docs `reference/plugin-manifest.md`.
   `appointments.today` never does) and the `sale.completed` route
   (`app.onSaleCompleted` -> `checkout.Processor.HandleSaleCompleted`, only lines
   whose `ref_plugin` is this plugin). Both read the setting `checkout_handoff`
-  (default off). The `sale.completed` JSON tags are pinned to core's
+  (default on since 2026-12-16). Take to the sale (`src/calendar/tillpay.go`):
+  the popup rows say what each visit is booked for; a tap opens it with
+  Start service (booked -> checked in -> in service, actor and time on the
+  events) and Add to basket (one suggestion per service, ref `appt:<id>:<i>`;
+  core adds each at the catalogue price, once per ref while in the basket).
+  The calendar panel posts `calendar.GoToSaleAction` + token (`paygo_<tk>`;
+  the old `receipt_` button maps to it): in the chair, remembered per sign-in
+  (`TillFocus`, settings key `tillfocus:<user>`), redirect to the till route,
+  which core turns into the sell screen with this popup open on that visit.
+  The receipt-picker page is gone. The booking panel (`actions.go` `detail`/
+  `actionRow`): icon rows (when, who, what, price), one primary for the state
+  (`begin_` Start service straight to the chair, then `paygo_` Go to sale),
+  Move and Change length (`lenopen_`/`lenshut_`; the stepper is folded away
+  until then), the rest in More. Mark as paid already (`markpaid_`, manager,
+  core confirm): `engine.TransitionInput.MarkedPaid` completes with no sale
+  ref, event reason `engine.ReasonMarkedPaid` with who and when. The `sale.completed` JSON tags are pinned to core's
   `SaleCompletedEvent` by `checkout_test.go` and the real-host test. Only
   `sale_type` `sale` completes a visit (fail closed). The page entry `till`
-  is a menu tile even with the switch off: never enable the switch or publish
-  before ut-docs#7487 (overlay-only page entry in core).
+  is `config.overlay_only` (ut-docs#7487): no menu tile, reached only by the
+  sale-screen button `open-today`.
 - `src/main.go` — WASI command (`//go:build wasip1`); only plugs the real host
   functions into `app`. Imports `time/tzdata` (a wasip1 guest has no zoneinfo).
 
