@@ -2,8 +2,10 @@ package store_test
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
+	"github.com/universaltill/ut-plugin-page-appointments/src/engine"
 	"github.com/universaltill/ut-plugin-page-appointments/src/store"
 )
 
@@ -75,6 +77,52 @@ func TestCustomerLinks_EraseRemovesLink(t *testing.T) {
 		}
 		if got, _ := e.repo.CustomerLinks(ctx, []string{b.ID}); len(got) != 0 {
 			t.Fatalf("link survived erase: %v", got)
+		}
+	})
+}
+
+// Review 2026-12-20 S13 (owner decision): core's customer.erased blanks the
+// first name on every row of each linked booking's chain (a moved booking
+// too) and on that customer's waiting-list rows, then drops the links. Real
+// SQLite: the append-only triggers allow exactly this blanking.
+func TestCustomerLinks_ForgetBlanksNames(t *testing.T) {
+	forEachBackend(t, func(t *testing.T, e *env) {
+		b := mustCreate(t, e, "p-alex", at(14, 10, 0), "Ravi")
+		moved, err := e.repo.Reschedule(ctx, b.ID, at(14, 11, 0), "p-alex", "u1", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		other := mustCreate(t, e, "p-alex", at(14, 14, 0), "Tom")
+		for id, ref := range map[string]string{moved.ID: "c-ravi", other.ID: "c-tom", "gone": "c-ravi"} {
+			if err := e.repo.LinkCustomer(ctx, store.CustomerLink{AppointmentID: id, CustomerRef: ref, Source: "desk", At: at(14, 9, 0), Until: at(14, 12, 0)}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, w := range []engine.WaitEntry{{FirstName: "Ravi", PersonRef: "c-ravi"}, {FirstName: "Tom", PersonRef: "c-tom"}} {
+			w.DurationMin, w.From, w.To = 30, at(14, 9, 0), at(16, 9, 0)
+			if _, err := e.repo.AddWait(ctx, w); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := e.repo.ForgetCustomer(ctx, "c-ravi"); err != nil {
+			t.Fatal(err)
+		}
+		for id, want := range map[string]string{b.ID: "", moved.ID: "", other.ID: "Tom"} {
+			if got, err := e.repo.Get(ctx, id); err != nil || got.FirstName != want {
+				t.Errorf("%s name = %q %v, want %q", id, got.FirstName, err, want)
+			}
+		}
+		if got, _ := e.repo.CustomerLinks(ctx, []string{moved.ID, other.ID, "gone"}); len(got) != 1 || got[other.ID] != "c-tom" {
+			t.Errorf("links after forget = %v", got)
+		}
+		ws, _ := e.repo.Waitlist(ctx, at(14, 9, 0))
+		for _, w := range ws {
+			if w.FirstName == "Ravi" || w.PersonRef == "c-ravi" {
+				t.Errorf("waitlist keeps the erased customer: %+v", w)
+			}
+		}
+		if len(ws) != 2 || !strings.Contains(e.dump(), "Tom") || strings.Contains(e.dump(), "Ravi") {
+			t.Errorf("after forget: waitlist %+v, dump holds Ravi = %v", ws, strings.Contains(e.dump(), "Ravi"))
 		}
 	})
 }
