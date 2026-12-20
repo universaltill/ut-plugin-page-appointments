@@ -152,6 +152,10 @@ func handle(d Deps, ev plugin.Event) (any, error) {
 		return nil, fmt.Errorf("appointments: bad ask: %w", err)
 	}
 	if d.isReplica() {
+		if isKiosk(p.Operator) {
+			// the snapshot names clients and a replica has no board (P5)
+			return kioskRefusal(), nil
+		}
 		// A replica writes no appointment data and offers no action: every
 		// page is the main till's read-only snapshot (design 7207 section 5).
 		return replicaAnswer(d, p, now)
