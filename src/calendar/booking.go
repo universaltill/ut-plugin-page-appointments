@@ -18,11 +18,16 @@ var (
 	errDatePast      = errors.New("date_past")
 	errTimeInvalid   = errors.New("time_invalid")
 	errProviderMove  = errors.New("provider_move")
-	errNoStaff       = errors.New("no_staff")
 	errTypeUnknown   = errors.New("type_unknown")
 	// errServiceNoPerson: a service stored in an older shape needs a place
 	// but no person, so no time can ever be found (engine.LedByPerson).
 	errServiceNoPerson = errors.New("service_no_person")
+	// Setup gaps of New booking (bug 1220, 0.4.2): each says exactly what
+	// is missing, in the shop's label-pack words (setupGap, errNotice).
+	errNoStaff          = errors.New("no_staff")
+	errStaffAllInactive = errors.New("staff_all_inactive")
+	errNoServiceAdded   = errors.New("no_service_added")
+	errServicesInactive = errors.New("services_all_inactive")
 )
 
 const (
@@ -106,6 +111,36 @@ func (e *env) leadStaff() []Staff {
 // isV2 reports whether a service books an engine-v2 visit (own segments or
 // several resource kinds). Any other service books a 0.4 row, as before.
 func isV2(s engine.Service) bool { return len(s.Segments) > 0 || len(s.Requires) > 0 }
+
+// setupGap is the notice for what stops a booking from being made (who
+// serves first, then services), or nil when a person and a service are
+// bookable (0.4.2, bug 1220, on the 0.5 "who" rule: leadStaff).
+func (e *env) setupGap() Component {
+	if len(e.leadStaff()) == 0 {
+		for _, s := range e.staff {
+			if !s.ProviderMastered && e.isWho(s) {
+				return e.errNotice(errStaffAllInactive)
+			}
+		}
+		return e.errNotice(errNoStaff)
+	}
+	if len(e.activeServiceOptions()) > 0 {
+		return nil
+	}
+	if len(e.services) == 0 {
+		return e.errNotice(errNoServiceAdded)
+	}
+	var skus []string
+	for _, s := range e.services {
+		if s.NotInCatalogue {
+			skus = append(skus, s.SKU)
+		}
+	}
+	if len(skus) > 0 {
+		return notice("error", e.t.lit("appt.cal.err.service_not_in_catalogue", e.noun(labels.Service), strings.Join(skus, ", ")))
+	}
+	return e.errNotice(errServicesInactive)
+}
 
 func (e *env) canOverride() bool { return e.policy.AllowDoubleBooking && e.op.IsManager() }
 
@@ -322,8 +357,8 @@ func (e *env) newBooking(date engine.Date, lead ...Component) (*Document, error)
 // back, so a refusal never costs them their entries.
 func (e *env) newBookingWith(f bookingForm, lead ...Component) (*Document, error) {
 	date := f.date
-	if len(e.leadStaff()) == 0 || len(e.activeServiceOptions()) == 0 {
-		return e.dayCal(date, e.errNotice(errNoStaff))
+	if gap := e.setupGap(); gap != nil {
+		return e.dayCal(date, gap)
 	}
 	// the page title is the heading (tester (f) 2026-12-17: not twice)
 	doc := &Document{Version: 1, Title: Key("appt.cal.new_booking")}

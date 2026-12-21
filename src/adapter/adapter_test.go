@@ -200,3 +200,25 @@ func TestHandoffSettingReachesTheCalendar(t *testing.T) {
 		t.Fatalf("after save %v %v", on, err)
 	}
 }
+
+// Bug 1220: a service switched on whose SKU has no active catalogue item is
+// not bookable, and the calendar must be able to say why (the catalogue, not
+// the service's own switch).
+func TestServiceNotInCatalogueIsMarked_1220(t *testing.T) {
+	r := newRig(t)
+	for name, c := range map[string]cat{
+		"missing":  {},
+		"inactive": {"cut": {Name: "Cut", Price: money.FromMinor(2500), Active: false}},
+	} {
+		r.st.Catalogue = c
+		svcs, err := r.st.Services()
+		if err != nil || len(svcs) != 1 || svcs[0].Active || !svcs[0].NotInCatalogue {
+			t.Fatalf("%s: services %+v %v", name, svcs, err)
+		}
+	}
+	r.st.Catalogue = cat{"cut": {Name: "Cut", Price: money.FromMinor(2500), Active: true}}
+	svcs, err := r.st.Services()
+	if err != nil || len(svcs) != 1 || !svcs[0].Active || svcs[0].NotInCatalogue {
+		t.Fatalf("found: services %+v %v", svcs, err)
+	}
+}

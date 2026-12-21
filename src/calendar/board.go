@@ -5,6 +5,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/universaltill/ut-plugin-page-appointments/src/board"
 	"github.com/universaltill/ut-plugin-page-appointments/src/engine"
@@ -69,6 +71,18 @@ func (e *env) word(n labels.Noun) Component { return Key(e.pack.Key(n)) }
 
 // wordS is the pack's word for a noun as text (for a literal or a sentence).
 func (e *env) wordS(n labels.Noun) string { return e.t.s(e.pack.Key(n)) }
+
+// noun is the pack's word inside an English sentence ("Add a staff member
+// ..."): the first letter lowered. Other languages keep the word as their
+// pack writes it (a German noun stays capitalised).
+func (e *env) noun(n labels.Noun) string {
+	w := e.wordS(n)
+	if !strings.HasPrefix(e.t.locale, "en") || w == "" {
+		return w
+	}
+	r, size := utf8.DecodeRuneInString(w)
+	return string(unicode.ToLower(r)) + w[size:]
+}
 
 func ticketLabel(w Queued, name string) string {
 	if name == "" {

@@ -472,7 +472,7 @@ func (e *env) calDocument(s calState, lead ...Component) (*Document, error) {
 	doc.Components = append(doc.Components, e.calToolbar(s, cols))
 	doc.Components = append(doc.Components, lead...)
 	if len(cols) == 0 {
-		doc.Components = append(doc.Components, emptyState(Key("appt.cal.no_staff"), Key("appt.cal.no_staff_body")))
+		doc.Components = append(doc.Components, emptyState(Key("appt.cal.no_staff"), e.t.lit("appt.cal.no_staff_body", e.noun(labels.Practitioner))))
 		return doc, nil
 	}
 	if s.mode == calMonth {

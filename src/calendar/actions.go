@@ -19,6 +19,7 @@ var userErrors = []error{
 	engine.ErrDepositInvalid, engine.ErrAmountTooLarge,
 	ErrNameRequired, ErrNameTooLong, ErrNameInvalid, errCustomerRequired, errCustomerPick, errCustomerOff,
 	errActorRequired, errSlotTaken, errDatePast, errTimeInvalid, errProviderMove, errNoStaff, errGone,
+	errStaffAllInactive, errNoServiceAdded, errServicesInactive,
 	errAckRequired, errManagerRequired, errTypeUnknown, errServiceNoPerson, errNotYours, errLength,
 	engine.ErrProtectedSlot, engine.ErrSlotTaken, engine.ErrOfferExpired, engine.ErrOutsideOnlineWindow,
 }
@@ -42,6 +43,12 @@ func isUserError(err error) bool {
 func (e *env) errNotice(err error) Component {
 	if !isUserError(err) {
 		return notice("error", Key("appt.cal.err.unknown"))
+	}
+	switch err {
+	case errNoStaff, errStaffAllInactive: // "Add a %s ...", the pack's word
+		return notice("error", e.t.lit("appt.cal.err."+err.Error(), e.noun(labels.Practitioner)))
+	case errNoServiceAdded, errServicesInactive:
+		return notice("error", e.t.lit("appt.cal.err."+err.Error(), e.noun(labels.Service)))
 	}
 	return notice("error", Key("appt.cal.err."+err.Error()))
 }
