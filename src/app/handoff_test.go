@@ -306,3 +306,39 @@ func TestManifestMinPOSVersion(t *testing.T) {
 		t.Fatalf("min_pos_version %q, want 0.43.0 (the first till with time_grid, month_grid, resize_action and customers_names)", m.MinPOS)
 	}
 }
+
+// Final review 2026-12-21 S5: the basket holds refs to the row that was
+// current at Add to basket (appt:a1:<i>); a checked-in visit can still be
+// moved or resized (a new row each time). The paid sale must complete the
+// live row of that chain, not complete nothing.
+func TestSaleCompleted_FollowsAMovedOrResizedVisit(t *testing.T) {
+	h := handoffRig(t, true, false)
+	ctx := context.Background()
+	if h.state(t) != engine.CheckedIn {
+		t.Fatal(h.state(t))
+	}
+	m1, err := h.repo.Reschedule(ctx, "a1", time.Date(2026, 1, 14, 10, 45, 0, 0, time.UTC), "st1", "u1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m2, err := h.repo.Reschedule(ctx, m1.ID, time.Date(2026, 1, 14, 11, 0, 0, 0, time.UTC), "st1", "u1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.send(t, "sale.completed", saleEvent("sale-9", "sale", app.PluginID, "appt:a1:0", "appt:a1:1"))
+	b, _ := h.repo.Get(ctx, m2.ID)
+	if b.State != engine.Completed || b.SaleRef != "sale-9" {
+		t.Fatalf("the live row after two moves: %s %q", b.State, b.SaleRef)
+	}
+	if len(h.pub.names) != 1 {
+		t.Fatalf("published %v", h.pub.names)
+	}
+	// the old rows stay as they were (append-only) and a redelivery is a no-op
+	if old, _ := h.repo.Get(ctx, "a1"); old.State != engine.CheckedIn {
+		t.Fatalf("old row moved to %s", old.State)
+	}
+	h.send(t, "sale.completed", saleEvent("sale-9", "sale", app.PluginID, "appt:a1:0", "appt:a1:1"))
+	if len(h.pub.names) != 1 {
+		t.Fatalf("redelivery published again: %v", h.pub.names)
+	}
+}
