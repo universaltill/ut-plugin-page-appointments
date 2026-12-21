@@ -60,7 +60,10 @@ writer). Manifest contract: ut-docs `reference/plugin-manifest.md`.
   `labels_test.go` guards `src/engine` and `src/store`, and keeps
   Staff/Client words out of the calendar's `appt.cal.*` text (screens draw
   the pack's words through `env.word`). Who serves is `calendar.env.isWho`
-  (people only; chairs only in a person-less 0.4 shop).
+  (people only; chairs only in a person-less 0.4 shop). A resource that
+  leads a live booking in the shown range but has no column gets a
+  draw-only column after the people (`orphanLeads`), so no stored booking
+  disappears from the calendar.
 - `src/contract` — pure appointment-v2 contract: wire shapes, v1/v2
   negotiation and downgrade, neutral kinds, extension-field declarations
   (sensitivity `health`/`special` refused; also a CHECK in migration 0005).

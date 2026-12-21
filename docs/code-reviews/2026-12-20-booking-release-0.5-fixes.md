@@ -160,7 +160,8 @@ repo, plugin part). Same rule: red test committed first, then the fix.
 | S1 kiosk `board_` actions | `37504c3` | `cacaa74` | Only `board_refresh` (with or without `k_`) is the board section, and it is answered by the board view. Any other `board_` name is a calendar action, refused to the kiosk. Before, `board_x` drew the day with first names, and so did the board's own refresh button (the kiosk's board carries no section code). |
 | S3 linked staff on a replica | `c6b203e` | `22d31f9` | The snapshot carries the sign-in links (core user id and person id only, at most 100; `null` past that or from an older main till). The replica scopes a non-manager to the linked person before drawing; with no links known a non-manager sees no booking until the main till publishes again (on its next action or tick, at most the hourly refresh). Unit cases for `ScopeTo` and the cap: `4066344` (coverage, green at once). |
 | S5 sale after a move or resize | `80701ed` | `4c9d2df` | `adapter.Checkout.Appointment` follows the supersedes chain (`Repository.HeadOf`, bounded) to the live row; the commit stays guarded on that row's state. A redelivery is still a no-op. |
-| S4 mixed 0.4.1 shop | n/a (pinning test) | `7890ff7` | No behaviour change. Pinned: New booking offers people only, a chair-only service is refused for everyone, the day has no chair column, the chair's old booking is kept. Found while pinning, open for the owner: that kept booking is not drawn on the calendar at all (`people` lists only `isWho` resources). |
+| S4 mixed 0.4.1 shop | n/a (pinning test) | `7890ff7` | No behaviour change. Pinned: New booking offers people only, a chair-only service is refused for everyone, the day has no chair column, the chair's old booking is kept. Found while pinning: that kept booking was not drawn on the calendar at all (`people` listed only `isWho` resources); fixed in the next row. |
+| S4 follow-up: chair bookings not drawn | `787420a` | `eb6207f` | A resource that leads a live booking in the shown range but has no column (a mixed 0.4.1 shop's chair) gets one after the people (`orphanLeads`), in Day, Week and Month; the booking opens from its block. No booking in range: no chair column. The column offers no free slots (`freeStartsIn` skips non-who columns). No extra host call (the B1 test still passes). |
 
 Not changed here: S2 (`min_pos_version` not enforced by core; see S14
 above) and the my. items (S6 to S8) are outside this repo.
@@ -172,3 +173,8 @@ TestApptEvidence_CreateMoveCancelOverlap_7114 (256 s),
 TestApptEvidence_KeysAndLongText_7114 (99 s),
 TestApptEvidence_Migrations_7113 (1 s): all pass. Not pushed; no PR, merge
 or tag.
+
+S4 follow-up gate, on `eb6207f`: `REQUIRE_SQLITE=1 bash scripts/verify.sh` OK
+(engine 95.8%, money 100%); real host, each alone: TestAppointmentsRealHost_7115
+(62 s) and TestApptEvidence_CreateMoveCancelOverlap_7114 (74 s) pass. Not
+pushed.
