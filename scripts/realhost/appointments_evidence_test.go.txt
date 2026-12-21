@@ -138,6 +138,75 @@ func (h *apptEv) act(v, a string, form map[string]any) string {
 
 func (h *apptEv) day() string { return h.view("appointments.day", map[string]string{"date": h.date}) }
 
+// actRow posts an action with core's row key (ut-docs#7468), as a tap on a
+// calendar block (block_action, row "b<token>") or a free slot does.
+func (h *apptEv) actRow(v, a, row string, form map[string]any) string {
+	return h.must("ui.action.ask", map[string]any{"view": v, "action": a, "row": row, "locale": "en", "form": form})
+}
+
+// calBlock is one booking drawn on the calendar's time_grid (0.9 calendar):
+// its key "b<token>", the client's first name and the "hh:mm–hh:mm" time.
+type calBlock struct{ tk, title, time string }
+
+// calGrid reads the time_grid of a calendar answer: its blocks and the
+// block_action a tap on a block posts (with row = the block's key).
+func (h *apptEv) calGrid(doc string) (blocks []calBlock, blockAction string) {
+	h.t.Helper()
+	var ans struct {
+		Document struct {
+			Components []map[string]any `json:"components"`
+		} `json:"document"`
+	}
+	if err := json.Unmarshal([]byte(doc), &ans); err != nil {
+		h.t.Fatalf("calendar answer: %v", err)
+	}
+	lit := func(v any) string {
+		m, _ := v.(map[string]any)
+		s, _ := m["literal"].(string)
+		return s
+	}
+	for _, c := range ans.Document.Components {
+		if c["type"] != "time_grid" {
+			continue
+		}
+		if ba, ok := c["block_action"].(map[string]any); ok {
+			blockAction, _ = ba["action"].(string)
+		}
+		bs, _ := c["blocks"].([]any)
+		for _, b := range bs {
+			bm, _ := b.(map[string]any)
+			k, _ := bm["key"].(string)
+			if !strings.HasPrefix(k, "b") {
+				continue
+			}
+			blocks = append(blocks, calBlock{tk: k[1:], title: lit(bm["title"]), time: lit(bm["time"])})
+		}
+	}
+	return blocks, blockAction
+}
+
+// blockOf is the token of the one block of client name on the calendar answer
+// doc, and the action that opens it; "" when it is not drawn.
+func (h *apptEv) blockOf(doc, name string) (tk, open string) {
+	h.t.Helper()
+	bs, open := h.calGrid(doc)
+	for _, b := range bs {
+		if b.title == name {
+			if tk != "" {
+				h.t.Fatalf("two blocks for %s in %s", name, doc)
+			}
+			tk = b.tk
+		}
+	}
+	return tk, open
+}
+
+// openBlock taps the booking's block: the calendar answers with its panel.
+func (h *apptEv) openBlock(open, tk string) string {
+	h.t.Helper()
+	return h.actRow("appointments.day", open, "b"+tk, nil)
+}
+
 func (h *apptEv) at(hh, mm int) string {
 	d, _ := time.Parse("2006-01-02", h.date)
 	return time.Date(d.Year(), d.Month(), d.Day(), hh, mm, 0, 0, h.loc).UTC().Format(time.RFC3339)
@@ -267,6 +336,26 @@ func TestApptEvidence_Migrations_7113(t *testing.T) {
 	// data written at the old version
 	if _, err := h.store().Exec(h.ctx, `INSERT INTO resources(id,kind,display_name,status) VALUES('r-old','staff','Old Ana','active')`); err != nil {
 		t.Fatal(err)
+	}
+	// review 2026-12-20 S16: the host applies every pending migration in ONE
+	// transaction (plugindb migrate), so a failure after 0005 rebuilt
+	// resources (create, copy, drop, rename, triggers) leaves the database
+	// exactly as it was: ledger, shape and rows. A crash mid-file is the
+	// same rollback (SQLite's journal).
+	shape := h.rows(`SELECT name, sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY name`)
+	broken := append(append([]plugindb.Migration(nil), migs...), plugindb.Migration{Version: len(migs) + 1, Name: "9999_fails.sql",
+		SQL: "CREATE TABLE s16_probe (x INTEGER);\nINSERT INTO s16_no_such_table VALUES (1);\n"})
+	if _, err := mgr.MigrateForInstall(h.ctx, h.id, "0.1.0", "0.1.1", opt(broken)); err == nil {
+		t.Fatal("a failing last migration was accepted")
+	}
+	if n := h.count(`SELECT count(*) FROM _ut_migrations`); n != 2 {
+		t.Fatalf("a failed roll-forward left %d applied migrations, want 2", n)
+	}
+	if got := h.rows(`SELECT name, sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY name`); got != shape {
+		t.Fatalf("a failed roll-forward changed the schema:\nbefore %s\nafter  %s", shape, got)
+	}
+	if n := h.count(`SELECT count(*) FROM resources WHERE id='r-old' AND display_name='Old Ana'`); n != 1 {
+		t.Fatal("a failed roll-forward lost the row")
 	}
 	// roll forward to all migrations: data survives, new objects appear, checksums pinned
 	if _, err := mgr.MigrateForInstall(h.ctx, h.id, "0.1.0", "0.2.0", opt(migs)); err != nil {
@@ -465,8 +554,6 @@ func (h *apptEv) countGrants(prefix string) int {
 	return n
 }
 
-var openTok = regexp.MustCompile(`"action":"open_([0-9a-f_]{36})"`)
-
 // #7114 AC1: create, move and cancel through the UI actions; AC2: an overlap
 // is rejected with a visible reason (and nothing is written).
 func TestApptEvidence_CreateMoveCancelOverlap_7114(t *testing.T) {
@@ -478,11 +565,14 @@ func TestApptEvidence_CreateMoveCancelOverlap_7114(t *testing.T) {
 	mustContain(t, "create", h.create("Zoe", 10, 0, nil), "Booked", "Zoe", "10:00")
 	d := h.day()
 	mustContain(t, "day after create", d, "Zoe", "Haircut", "10:00")
-	tk := openTok.FindStringSubmatch(d)
-	if tk == nil {
-		t.Fatalf("no open_ action for the booking in %s", d)
+	tk, open := h.blockOf(d, "Zoe")
+	if tk == "" || open == "" {
+		t.Fatalf("no calendar block (with a block_action) for the booking in %s", d)
 	}
-	id := strings.ReplaceAll(tk[1], "_", "-")
+	id := strings.ReplaceAll(tk, "_", "-")
+	// a tap on the block opens its panel, which offers Move and Cancel
+	panel := h.openBlock(open, tk)
+	mustContain(t, "panel", panel, "Zoe", `"selected":true`, "k_move_"+tk, "k_ask_cancelc_"+tk)
 
 	// overlap: same start and a partial overlap are refused with the reason
 	for _, at := range [][2]int{{10, 0}, {10, 15}} {
@@ -496,11 +586,10 @@ func TestApptEvidence_CreateMoveCancelOverlap_7114(t *testing.T) {
 		t.Fatal("the rejected booking shows on the calendar")
 	}
 
-	// move to 11:00: the guest answers a day view at the new time; the old row
-	// is superseded, never edited
-	mustContain(t, "move form", h.act("appointments.day", "move_"+tk[1], map[string]any{"date": h.date}), "findmove_"+tk[1])
-	mustContain(t, "move times", h.act("appointments.day", "findmove_"+tk[1], map[string]any{"staff": h.staff, "date": h.date}), "domove_"+tk[1], "11:00")
-	moved := h.act("appointments.day", "domove_"+tk[1], map[string]any{"staff": h.staff, "date": h.date, "time": h.at(11, 0)})
+	// move to 11:00 from the panel: the old row is superseded, never edited
+	mustContain(t, "move form", h.act("appointments.day", "k_move_"+tk, map[string]any{"date": h.date}), "findmove_"+tk)
+	mustContain(t, "move times", h.act("appointments.day", "k_findmove_"+tk, map[string]any{"staff": h.staff, "date": h.date}), "domove_"+tk, "11:00")
+	moved := h.act("appointments.day", "k_domove_"+tk, map[string]any{"staff": h.staff, "date": h.date, "time": h.at(11, 0)})
 	mustContain(t, "move", moved, "Moved", "11:00")
 	if n := h.count(`SELECT count(*) FROM appointments`); n != 2 {
 		t.Fatalf("a move should leave old+new rows, have %d", n)
@@ -509,28 +598,28 @@ func TestApptEvidence_CreateMoveCancelOverlap_7114(t *testing.T) {
 		t.Fatal("the new row does not supersede the old one")
 	}
 	d = h.day()
-	mustContain(t, "day after move", d, "Zoe", "11:00")
-	if strings.Contains(d, "10:00") {
-		t.Errorf("the old slot still shows after the move: %s", d)
+	bs, _ := h.calGrid(d)
+	if len(bs) != 1 || bs[0].title != "Zoe" || !strings.Contains(bs[0].time, "11:00") || strings.Contains(bs[0].time, "10:00") {
+		t.Fatalf("after the move the calendar should draw Zoe once at 11:00, not 10:00: %+v", bs)
 	}
 	// moving onto another booking is refused too
 	mustContain(t, "book Kai", h.create("Kai", 14, 0, nil), "Kai")
-	tk2 := openTok.FindAllStringSubmatch(h.day(), -1)
-	if len(tk2) != 2 {
-		t.Fatalf("expected 2 open actions, got %d", len(tk2))
+	d = h.day()
+	if bs, _ = h.calGrid(d); len(bs) != 2 {
+		t.Fatalf("expected 2 bookings on the calendar, got %+v", bs)
 	}
-	var zoe string
-	for _, m := range tk2 {
-		if o := h.act("appointments.day", "open_"+m[1], nil); strings.Contains(o, "Zoe") {
-			zoe = m[1]
-		}
+	zoe, open := h.blockOf(d, "Zoe")
+	kai, _ := h.blockOf(d, "Kai")
+	if zoe == "" || kai == "" || zoe == tk {
+		t.Fatalf("blocks zoe=%q kai=%q (old %q)", zoe, kai, tk)
 	}
-	o := h.act("appointments.day", "domove_"+zoe, map[string]any{"staff": h.staff, "date": h.date, "time": h.at(14, 0)})
+	mustContain(t, "Zoe's panel", h.openBlock(open, zoe), "Zoe", "k_move_"+zoe)
+	o := h.act("appointments.day", "k_domove_"+zoe, map[string]any{"staff": h.staff, "date": h.date, "time": h.at(14, 0)})
 	mustContain(t, "move onto a booking", o, `"level":"error"`, "overlaps", "Kai")
 
 	// cancel: confirm screen, then the action; the state is an event, the row stays
-	mustContain(t, "cancel confirm", h.act("appointments.day", "ask_cancelc_"+zoe, nil), "do_cancelc_"+zoe)
-	mustContain(t, "cancel", h.act("appointments.day", "do_cancelc_"+zoe, nil), "Client cancels done for Zoe")
+	mustContain(t, "cancel confirm", h.act("appointments.day", "k_ask_cancelc_"+zoe, nil), "do_cancelc_"+zoe)
+	mustContain(t, "cancel", h.act("appointments.day", "k_do_cancelc_"+zoe, nil), "Customer cancels done for Zoe")
 	if n := h.count(`SELECT count(*) FROM appointments WHERE state='cancelled_by_client'`); n != 1 {
 		t.Fatalf("cancelled rows = %d", n)
 	}
@@ -540,16 +629,24 @@ func TestApptEvidence_CreateMoveCancelOverlap_7114(t *testing.T) {
 	// the freed slot can be booked again
 	mustContain(t, "rebook the freed slot", h.create("Ira", 11, 0, nil), "Booked", "Ira")
 
-	// walk-in queue: add, seat
-	mustContain(t, "queue_add", h.act("appointments.day", "queue_add", map[string]any{"first_name": "Kim", "service": "cut", "staff": "any"}), "Kim added")
-	seat := regexp.MustCompile(`"action":"seat_([^"]+)"`).FindStringSubmatch(h.day())
+	// walk-in queue (the Walk-ins and waiting list section): add, seat. A
+	// walk-in is seated NOW, so the events carry a time inside the opening
+	// hours (tomorrow 09:00, before Ira and Kai): the result does not depend
+	// on the hour the harness runs (sendAt: appointments_handoff_test.go.txt).
+	d0, _ := time.Parse("2006-01-02", h.date)
+	open9 := time.Date(d0.Year(), d0.Month(), d0.Day(), 9, 0, 0, 0, h.loc)
+	mustContain(t, "queue_add", h.sendAt(open9, "ui.action.ask", map[string]any{"view": "appointments.day", "action": "zw_queue_add", "locale": "en",
+		"form": map[string]any{"first_name": "Kim", "service": "cut", "staff": "any"}}), "Kim added")
+	wl := h.sendAt(open9, "ui.view.ask", map[string]any{"view": "appointments.day", "locale": "en", "params": map[string]string{"tab": "waitlist"}})
+	seat := regexp.MustCompile(`"action":"zw_seat_([^"]+)"`).FindStringSubmatch(wl)
 	if seat == nil {
-		t.Fatal("no seat_ action for the queued walk-in")
+		t.Fatalf("no seat_ action for the queued walk-in in %s", wl)
 	}
-	if o, err := h.send("ui.action.ask", map[string]any{"view": "appointments.day", "action": "seat_" + seat[1], "locale": "en", "form": map[string]any{"date": h.date}}); err != nil {
-		t.Fatalf("seat: %v", err)
-	} else if strings.Contains(o, "seat_"+seat[1]) {
+	if o := h.sendAt(open9, "ui.action.ask", map[string]any{"view": "appointments.day", "action": "zw_seat_" + seat[1], "locale": "en", "form": map[string]any{"date": h.date}}); strings.Contains(o, "seat_"+seat[1]) {
 		t.Errorf("the walk-in is still offered after seating: %s", o)
+	}
+	if n := h.count(`SELECT count(*) FROM appointments WHERE client_first_name='Kim' AND walk_in=1`); n != 1 {
+		t.Errorf("seating wrote %d walk-in visits for Kim", n)
 	}
 }
 
@@ -571,13 +668,21 @@ func TestApptEvidence_KeysAndLongText_7114(t *testing.T) {
 	mustContain(t, "41-rune name", h.create(long41, 12, 0, nil), "appt.cal.err.name_too_long")
 	d := h.day()
 	mustContain(t, "day", d, long40)
-	tk := openTok.FindStringSubmatch(d)
-	h.act("appointments.day", "open_"+tk[1], nil)
-	h.act("appointments.day", "ask_cancelc_"+tk[1], nil)
-	h.act("appointments.day", "move_"+tk[1], map[string]any{"date": h.date})
-	h.act("appointments.day", "new", map[string]any{"date": h.date})
+	tk, open := h.blockOf(d, long40)
+	if tk == "" || open == "" {
+		t.Fatalf("no calendar block for the 40-rune name in %s", d)
+	}
+	mustContain(t, "panel", h.openBlock(open, tk), long40)
+	h.act("appointments.day", "k_ask_cancelc_"+tk, nil)
+	h.act("appointments.day", "k_move_"+tk, map[string]any{"date": h.date})
+	h.act("appointments.day", "calnew_"+strings.ReplaceAll(h.date, "-", "")+"_all", nil)
 	h.act("appointments.day", "today", nil)
+	for _, p := range []map[string]string{{"view": "week", "date": h.date}, {"view": "month", "date": h.date}, {"tab": "waitlist"}, {"tab": "board"},
+		{"tab": "services"}, {"tab": "team"}, {"tab": "settings"}} {
+		h.view("appointments.day", p)
+	}
 	h.view("appointments.today", nil)
+	h.view("appointments.till", nil)
 	for _, v := range []string{"appointments.resources", "appointments.hours", "appointments.services", "appointments.timeoff", "appointments.settings"} {
 		h.view(v, nil)
 	}
@@ -589,7 +694,10 @@ func TestApptEvidence_KeysAndLongText_7114(t *testing.T) {
 	if err := json.Unmarshal(raw, &en); err != nil {
 		t.Fatal(err)
 	}
-	keyRE := regexp.MustCompile(`"key":"([^"]+)"`)
+	// a text is {"key":"..."} on its own; the calendar's time_grid blocks and
+	// slots also carry a "key" (their row key, "b<id>" / "t<time>..."), which
+	// is not a text
+	keyRE := regexp.MustCompile(`\{"key":"([^"]+)"\}`)
 	seen := map[string]bool{}
 	for _, o := range h.outputs {
 		for _, m := range keyRE.FindAllStringSubmatch(o, -1) {
