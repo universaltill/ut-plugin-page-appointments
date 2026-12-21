@@ -107,13 +107,13 @@ type CalPrefs interface {
 // calFromParams reads a GET (view=day|week|month, staff=all|me|<id>, date,
 // svc). With no view/staff it opens on the sign-in's last choice, else on
 // its linked person (owner 2026-12-16: "by default the current user"), else
-// everyone. An explicit choice is remembered.
+// everyone. An explicit choice is remembered once drawn (rememberCal).
 func (e *env) calFromParams(p map[string]string) calState {
 	s := calState{mode: calDay, date: e.today(), who: "all"}
 	if e.me != nil {
 		s.who = e.me.ID
 	}
-	pref, prefs := e.calPref()
+	pref, _ := e.calPref()
 	if pm, pw, ok := strings.Cut(pref, "|"); ok {
 		if pm == calDay || pm == calWeek || pm == calMonth {
 			s.mode = pm
@@ -139,10 +139,20 @@ func (e *env) calFromParams(p map[string]string) calState {
 	if _, ok := e.serviceBySKU(p["svc"]); ok {
 		s.svc = p["svc"]
 	}
-	if prefs != nil && e.op != nil && e.op.UserID != "" && (p["view"] != "" || p["staff"] != "") {
+	return s
+}
+
+// rememberCal saves an explicit choice (view or staff in the GET) for the
+// sign-in. It is called only after the page has drawn (final review
+// 2026-12-21 B1: a choice saved before a draw that failed was opened again
+// on every visit, with no toolbar to switch back).
+func (e *env) rememberCal(p map[string]string, s calState) {
+	if p["view"] == "" && p["staff"] == "" {
+		return
+	}
+	if _, prefs := e.calPref(); prefs != nil {
 		_ = prefs.SaveCalPref(e.op.UserID, s.mode+"|"+s.who)
 	}
-	return s
 }
 
 func (e *env) calPref() (string, CalPrefs) {
@@ -407,6 +417,7 @@ func (e *env) calDocument(s calState, lead ...Component) (*Document, error) {
 		return nil, err
 	}
 	sortBookings(bs)
+	all := bs // every booking in range: free time counts them all
 	var visible []Booking
 	for _, b := range bs {
 		if e.mineOK(b) {
@@ -434,7 +445,7 @@ func (e *env) calDocument(s calState, lead ...Component) (*Document, error) {
 		doc.Components = append(doc.Components, e.monthGrid(s, cols, bs))
 		return doc, nil
 	}
-	g, err := e.timeGrid(s, cols, bs)
+	g, err := e.timeGrid(s, cols, bs, all)
 	if err != nil {
 		return nil, err
 	}
@@ -512,8 +523,12 @@ func weekend(d engine.Date) bool {
 }
 
 // timeGrid builds the core time_grid of a Day (a column per person) or a
-// Week (a column per day, everyone shown or one person) from gridModel.
-func (e *env) timeGrid(s calState, people []Staff, bs []Booking) (Component, error) {
+// Week (a column per day, everyone shown or one person) from gridModel. bs
+// are the bookings drawn, all every booking the range read (the free slots
+// count them all). Nothing is read again per day or per booking: the host
+// calls of a screen stay fixed however busy it is (final review 2026-12-21
+// B1: the week re-read each day and passed the host's deadline).
+func (e *env) timeGrid(s calState, people []Staff, bs, all []Booking) (Component, error) {
 	var cols []gridCol
 	if s.mode == calDay {
 		for _, p := range people {
@@ -525,22 +540,29 @@ func (e *env) timeGrid(s calState, people []Staff, bs []Booking) (Component, err
 				badge: fmt.Sprint(d.D), shaded: weekend(d), params: calState{mode: calDay, date: d, who: s.who, svc: s.svc}.params()})
 		}
 	}
-	blocks, err := e.protectedBlocks(e.calRange(s))
+	from, to := e.calRange(s)
+	// slotRules reads a day's blocks to a day past its end: read that reach
+	// for the whole range once.
+	reach, err := e.protectedBlocks(from, to.Add(24*time.Hour))
 	if err != nil {
 		return nil, err
 	}
+	var blocks []engine.ProtectedBlock
+	for _, b := range reach {
+		if b.Start.Before(to) && from.Before(b.End) {
+			blocks = append(blocks, b)
+		}
+	}
 	m := buildGridModel(e.loc, cols, bs, blocks, e.policy.SlotStepMin, e.now)
 	free := map[int]map[string]map[int64]bool{} // column -> person -> start
-	days := map[engine.Date]slotDay{}           // each date read once (a column per person)
+	days := map[engine.Date]slotDay{}           // each date built once from the range
 	for ci, c := range m.Cols {
 		if before(c.date, e.today()) {
 			continue
 		}
 		day, ok := days[c.date]
 		if !ok {
-			if day, err = e.loadDay(c.date, ""); err != nil {
-				return nil, err
-			}
+			day = e.dayFrom(c.date, all, reach)
 			days[c.date] = day
 		}
 		fs, err := e.freeStartsIn(day, c.people, s.svc)

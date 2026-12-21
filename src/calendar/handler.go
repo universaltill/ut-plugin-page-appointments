@@ -56,7 +56,12 @@ func (e *env) view(a Ask) (*Document, error) {
 	}
 	// The calendar is the page; the walk-in queue is on the waiting list
 	// page (the Day list is gone, owner 2026-12-16).
-	return e.calDocument(e.calFromParams(a.Params))
+	s := e.calFromParams(a.Params)
+	doc, err := e.calDocument(s)
+	if err == nil {
+		e.rememberCal(a.Params, s)
+	}
+	return doc, err
 }
 
 // act dispatches a posted action. A redirect is only ever the plugin's own

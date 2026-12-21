@@ -73,6 +73,10 @@ const (
 	SQLListCurrent   = `SELECT ` + apptCols + ` FROM appointments a WHERE a.end_utc + a.buffer_min * 60 > ?1 AND a.start_utc < ?2 AND (?3 = '' OR a.resource_id = ?3 OR EXISTS (SELECT 1 FROM appointment_holds x WHERE x.appointment_id = a.id AND x.resource_id = ?3)) AND NOT EXISTS (SELECT 1 FROM appointments s WHERE s.supersedes_id = a.id) ORDER BY a.start_utc, a.id`
 	SQLHasSuperseder = `SELECT id FROM appointments WHERE supersedes_id = ?1 LIMIT 1`
 	SQLListLines     = `SELECT appointment_id, line_no, sku, name_snapshot, qty, amount_minor, duration_min, buffer_min, segments FROM appointment_lines WHERE appointment_id = ?1 ORDER BY line_no`
+	// SQLListLinesWindow lists the lines of the rows SQLListCurrent returns
+	// for the same arguments: one host call for a screen's lines (final
+	// review 2026-12-21 B1: one call per booking passed the host deadline).
+	SQLListLinesWindow = `SELECT l.appointment_id AS appointment_id, l.line_no AS line_no, l.sku AS sku, l.name_snapshot AS name_snapshot, l.qty AS qty, l.amount_minor AS amount_minor, l.duration_min AS duration_min, l.buffer_min AS buffer_min, l.segments AS segments FROM appointment_lines l JOIN appointments a ON a.id = l.appointment_id WHERE a.end_utc + a.buffer_min * 60 > ?1 AND a.start_utc < ?2 AND (?3 = '' OR a.resource_id = ?3 OR EXISTS (SELECT 1 FROM appointment_holds x WHERE x.appointment_id = a.id AND x.resource_id = ?3)) AND NOT EXISTS (SELECT 1 FROM appointments s WHERE s.supersedes_id = a.id) ORDER BY l.appointment_id, l.line_no`
 	// SQLSetProjection moves the state projection; ?5 is the expected old state
 	// (an optimistic check: 0 rows affected means someone else moved it).
 	SQLSetProjection = `UPDATE appointments SET state = ?2, late_cancel = ?3, sale_ref = ?4 WHERE id = ?1 AND state = ?5`

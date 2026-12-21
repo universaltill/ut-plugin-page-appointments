@@ -533,6 +533,18 @@ func (d *DB) Query(_ context.Context, q string, a ...any) ([]byte, error) {
 			}
 		}
 		rows = project(sorted(m, sortKeys("line_no")), "appointment_id", "line_no", "sku", "name_snapshot", "qty", "amount_minor", "duration_min", "buffer_min", "segments")
+	case store.SQLListLinesWindow:
+		var m []rec
+		for _, r := range sorted(d.listCurrent(a), sortKeys("id")) {
+			var ls []rec
+			for _, l := range d.tables["appointment_lines"] {
+				if l["appointment_id"] == r["id"] {
+					ls = append(ls, l)
+				}
+			}
+			m = append(m, sorted(ls, sortKeys("line_no"))...)
+		}
+		rows = project(m, "appointment_id", "line_no", "sku", "name_snapshot", "qty", "amount_minor", "duration_min", "buffer_min", "segments")
 	case store.SQLPendingOutbox:
 		var m []rec
 		for _, o := range d.tables["completion_outbox"] {

@@ -928,15 +928,23 @@ func (r *Repository) loadLines(ctx context.Context, b *Booking) error {
 	}
 	b.Lines = make([]engine.Line, 0, len(rows))
 	for _, w := range rows {
-		segs, err := decodeSegments(w.str("segments"))
+		l, err := toLine(w)
 		if err != nil {
 			return err
 		}
-		b.Lines = append(b.Lines, engine.Line{SKU: w.str("sku"), Name: w.str("name_snapshot"), Qty: int(w.i64("qty")),
-			Amount: money.FromMinor(w.i64("amount_minor")), DurationMin: int(w.i64("duration_min")), BufferMin: int(w.i64("buffer_min")),
-			Segments: segs})
+		b.Lines = append(b.Lines, l)
 	}
 	return nil
+}
+
+func toLine(w row) (engine.Line, error) {
+	segs, err := decodeSegments(w.str("segments"))
+	if err != nil {
+		return engine.Line{}, err
+	}
+	return engine.Line{SKU: w.str("sku"), Name: w.str("name_snapshot"), Qty: int(w.i64("qty")),
+		Amount: money.FromMinor(w.i64("amount_minor")), DurationMin: int(w.i64("duration_min")), BufferMin: int(w.i64("buffer_min")),
+		Segments: segs}, nil
 }
 
 func toBooking(w row) Booking {
@@ -990,13 +998,30 @@ func (r *Repository) listCurrent(ctx context.Context, from, to time.Time, resour
 // as "existing".
 func (r *Repository) Current(ctx context.Context, from, to time.Time, resourceID string) ([]Booking, error) {
 	out, err := r.listCurrent(ctx, from, to, resourceID)
+	if err != nil || len(out) == 0 {
+		return out, err
+	}
+	// One query for the lines of every listed row (final review 2026-12-21
+	// B1: one host call per booking passed the host's deadline).
+	lrows, err := query(ctx, r.db, SQLListLinesWindow, from.Unix(), to.Unix(), resourceID)
 	if err != nil {
 		return nil, err
 	}
+	idx := make(map[string]int, len(out))
 	for i := range out {
-		if err := r.loadLines(ctx, &out[i]); err != nil {
+		idx[out[i].ID] = i
+		out[i].Lines = []engine.Line{}
+	}
+	for _, w := range lrows {
+		i, ok := idx[w.str("appointment_id")]
+		if !ok {
+			continue
+		}
+		l, err := toLine(w)
+		if err != nil {
 			return nil, err
 		}
+		out[i].Lines = append(out[i].Lines, l)
 	}
 	return out, nil
 }
