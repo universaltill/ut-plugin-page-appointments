@@ -245,3 +245,40 @@ func TestMove_ChairLedBookingStillMovesOnItsChair(t *testing.T) {
 		t.Fatalf("new booking staff %v: the chair is not who for a new booking", got)
 	}
 }
+
+// Final review 2026-12-21 S4: pins the intended 0.5 behaviour for a mixed
+// 0.4.1 shop (people plus a chair booked on its own, e.g. a nail station,
+// with a service done only on that chair). Owner's design: once the shop has
+// a person, a chair is a place, never who. After the update the chair-only
+// service cannot be booked with anyone, the chair has no column of its own
+// for new bookings, and a booking already on the chair is kept in the store.
+// Not pinned (found 2026-12-21, open for the owner): the calendar draws no
+// column for the chair, so that kept booking is not shown at all.
+func TestMixed041Shop_ChairOnlyServiceAfterUpdate(t *testing.T) {
+	f := newFake(t)
+	f.staff = append(f.staff[:2], Staff{Resource: engine.Resource{ID: "ch1", Kind: engine.ResourceChair, Active: true,
+		WorkingHours: f.staff[0].WorkingHours}, Name: "Nail station"})
+	f.services = append(f.services, ServiceInfo{Service: engine.Service{SKU: "nails", DurationMin: 30, ResourceIDs: []string{"ch1"}, Active: true},
+		Name: "Nails", Price: f.services[0].Price})
+	f.add(t, "old1", "ch1", engine.Booked, jan14(t, 14, 0), 30, "Ola")
+	d := newDeps(f)
+	now := jan14(t, 8, 0)
+	// New booking offers people only; the chair-only service is refused for
+	// each of them and for the chair named in a forged post
+	nb := run(t, d, ask("new", now, manager, nil)).Document
+	if got := formOptions(nb, "find", "staff"); !sameSet(got, "st1", "st2") {
+		t.Fatalf("New booking staff %v, want st1 st2", got)
+	}
+	for _, who := range []string{"st1", "st2", "ch1"} {
+		doc := run(t, d, ask("find", now, manager, createForm(who, "nails", "2026-01-14", "Sam", ""))).Document
+		has(t, doc, "does not do this service")
+	}
+	// no column for the chair; its old booking is kept as it was
+	day := run(t, d, view(map[string]string{"view": "day", "date": "2026-01-14", "staff": "all"}, manager, now)).Document
+	if cols := colLabels(gridOf(t, day)); !sameSet(cols, "Ana", "Bo") {
+		t.Fatalf("day columns %v, want the people only", cols)
+	}
+	if b, ok := f.rows["old1"]; !ok || b.State != engine.Booked || b.ResourceID != "ch1" {
+		t.Fatalf("the old chair booking changed: %+v", b)
+	}
+}
