@@ -95,6 +95,12 @@ func allowedAs(sec *section, mgr, linked, kiosk bool) bool {
 	}
 }
 
+// boardRefresh is the board's only action (calendar boardDocument). The
+// kiosk's board carries no section code, so it comes back bare. Any other
+// board_ name is not the board's: it is a calendar action, refused to the
+// kiosk (final review 2026-12-21 S1).
+const boardRefresh = "board_refresh"
+
 // sectionOf names the section an ask belongs to by its own words when it
 // came without a section code: the section's own view name, or a queue,
 // waiting-list or board action posted straight to the page (a forged or
@@ -115,7 +121,7 @@ func sectionOf(p askPayload) *section {
 		return nil
 	}
 	name := strings.TrimPrefix(p.Action, "k_")
-	if strings.HasPrefix(name, "board_") {
+	if name == boardRefresh {
 		return byView(calendar.ViewBoard)
 	}
 	for _, q := range []string{"queue_add", "call_next", "call_", "recall_", "skip_", "seat_", "seatwhy_", "drop_", "wl"} {

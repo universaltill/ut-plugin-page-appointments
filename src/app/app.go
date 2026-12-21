@@ -173,6 +173,10 @@ func handle(d Deps, ev plugin.Event) (any, error) {
 	sec := pickSection(&p)
 	if sec != nil {
 		guard = sec
+	} else if guard != nil && guard.view == calendar.ViewBoard {
+		// the board's own refresh, posted bare: the board answers it,
+		// never the calendar (final review 2026-12-21 S1)
+		sec, p.View = guard, calendar.ViewBoard
 	}
 	kiosk := isKiosk(p.Operator)
 	if !allowedAs(guard, p.Operator.IsManager(), linked, kiosk) {
