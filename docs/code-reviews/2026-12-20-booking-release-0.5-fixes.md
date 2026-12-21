@@ -23,6 +23,7 @@ Rule for every behaviour fix: the failing test first, committed on its own
 | S12 online settings | `a32f444` | `d423bdc` | The online lead time, horizon, auto-confirm, new-persons switches and a type's "Bookable online" are not shown and never read from a post; stored values stay. The board refresh and offer time now save on their own (before, they were saved only inside the online block). |
 | S18 CLAUDE.md | n/a (docs) | `7dd189a` | ADR-0221 Accepted 2026-11-28; release workflows on main; 0.5.0 layout. |
 | Nits | n/a (coverage, green at once) | `b670ff8` | 2027 UK clock-change days (engine availability, visit search, grid); a cashier's forged `markpaid_` / `k_markpaid_` through the whole router. |
+| Day view past the host deadline (debug till, 2026-12-21) | `378fdbc` | `caad3e0` | After a 5th booking (3 people, 4 services) `GET /plugin/appointments` failed on every open with "context deadline exceeded" (~2 s). Not a loop: `freeStarts` (`src/calendar/calview.go`) searched each person x service through `freeSlots` (`src/calendar/booking.go:382`), which re-read the day's bookings (one host call per booking for its lines) and the protected times each time, and the grid called it once per person column: 135 host calls for that day (122 before the booking, just under the deadline on a loaded Mac). `loadDay` now reads a date once per screen; `freeSlotsIn` / `freeStartsIn` search in it. The same day, from a copy of the debug till's database: 36 host calls, same document. |
 | Harness | n/a | `2b718b1` | `scripts/realhost/*.txt` drive the 0.9 calendar; S16 atomicity check added. See "Real host" below. |
 
 ## S14: how core reads min_pos_version
@@ -139,3 +140,9 @@ Harness changes (intent kept, no assertion weakened):
 `REQUIRE_SQLITE=1 bash scripts/verify.sh` on `2b718b1`: OK (gofmt, vet host +
 wasip1, race tests, coverage engine 95.8% and money 100%, build, validate,
 secret scan, package). Not pushed; no PR, merge or tag.
+
+After the day-view fix (`caad3e0`): `scripts/verify.sh` OK again (engine
+95.8%, money 100%), and the calendar realhost tests pass again, each alone
+(`GOFLAGS=-timeout=90m`): TestAppointmentsRealHost_7115,
+TestApptEvidence_CreateMoveCancelOverlap_7114,
+TestApptEvidence_KeysAndLongText_7114.
