@@ -178,3 +178,15 @@ S4 follow-up gate, on `eb6207f`: `REQUIRE_SQLITE=1 bash scripts/verify.sh` OK
 (engine 95.8%, money 100%); real host, each alone: TestAppointmentsRealHost_7115
 (62 s) and TestApptEvidence_CreateMoveCancelOverlap_7114 (74 s) pass. Not
 pushed.
+
+## Merge of origin/main 0.4.2 (2026-12-21)
+
+`a27dfc3` merges origin/main (0.4.2, PR #11: `26f6529` red, `591bd3d` fix,
+"New booking says exactly what setup is missing"). The version stays 0.5.0
+(markets GB, min_pos_version 0.43.0). The setup notice runs on the 0.5 "who"
+rule (`setupGap` with `leadStaff` / `isWho`) and falls back to `dayCal`. The
+four setup texts take the shop's label-pack word (`errNotice`, `env.noun`),
+because the calendar's English may not say staff or client (labels guard).
+The 0.4.2 tests pass unchanged. Gate on `a27dfc3`: verify.sh OK (engine
+95.8%, money 100%); real host 7115 (58 s) and CreateMoveCancelOverlap (57 s)
+pass, each alone. Not pushed.
