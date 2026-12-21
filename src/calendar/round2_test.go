@@ -1,6 +1,7 @@
 package calendar
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/universaltill/ut-plugin-page-appointments/src/engine"
@@ -251,9 +252,8 @@ func TestMove_ChairLedBookingStillMovesOnItsChair(t *testing.T) {
 // with a service done only on that chair). Owner's design: once the shop has
 // a person, a chair is a place, never who. After the update the chair-only
 // service cannot be booked with anyone, the chair has no column of its own
-// for new bookings, and a booking already on the chair is kept in the store.
-// Not pinned (found 2026-12-21, open for the owner): the calendar draws no
-// column for the chair, so that kept booking is not shown at all.
+// for new bookings, and a booking already on the chair is kept and drawn
+// (TestMixed041Shop_ChairBookingsStayVisible).
 func TestMixed041Shop_ChairOnlyServiceAfterUpdate(t *testing.T) {
 	f := newFake(t)
 	f.staff = append(f.staff[:2], Staff{Resource: engine.Resource{ID: "ch1", Kind: engine.ResourceChair, Active: true,
@@ -273,12 +273,48 @@ func TestMixed041Shop_ChairOnlyServiceAfterUpdate(t *testing.T) {
 		doc := run(t, d, ask("find", now, manager, createForm(who, "nails", "2026-01-14", "Sam", ""))).Document
 		has(t, doc, "does not do this service")
 	}
-	// no column for the chair; its old booking is kept as it was
-	day := run(t, d, view(map[string]string{"view": "day", "date": "2026-01-14", "staff": "all"}, manager, now)).Document
+	// on a day without a chair booking the chair has no column
+	day := run(t, d, view(map[string]string{"view": "day", "date": "2026-01-15", "staff": "all"}, manager, now)).Document
 	if cols := colLabels(gridOf(t, day)); !sameSet(cols, "Ana", "Bo") {
 		t.Fatalf("day columns %v, want the people only", cols)
 	}
 	if b, ok := f.rows["old1"]; !ok || b.State != engine.Booked || b.ResourceID != "ch1" {
 		t.Fatalf("the old chair booking changed: %+v", b)
 	}
+}
+
+// Final review follow-up 2026-12-21 (S4 finding): after the update a mixed
+// 0.4.1 shop's chair has no column, so its stored bookings were not drawn
+// at all. A resource with a live booking in the shown range and no column of
+// its own gets one, after the people, in Day and Week: every live booking in
+// range is drawn and can be opened. Without such a booking there is no chair
+// column, and the chair column never offers free slots (a chair is not who).
+func TestMixed041Shop_ChairBookingsStayVisible(t *testing.T) {
+	f := newFake(t)
+	f.staff = append(f.staff[:2], Staff{Resource: engine.Resource{ID: "ch1", Kind: engine.ResourceChair, Active: true,
+		WorkingHours: f.staff[0].WorkingHours}, Name: "Nail station"})
+	f.add(t, "old1", "ch1", engine.Booked, jan14(t, 14, 0), 30, "Ola")
+	d := newDeps(f)
+	now := jan14(t, 8, 0)
+	day := run(t, d, view(map[string]string{"view": "day", "date": "2026-01-14", "staff": "all"}, manager, now)).Document
+	g := gridOf(t, day)
+	if cols := colLabels(g); len(cols) != 3 || cols[2] != "Nail station" {
+		t.Fatalf("day columns %v, want Ana, Bo, then Nail station", cols)
+	}
+	has(t, day, "Ola")
+	if strings.Contains(text(day), "with Nail station") {
+		t.Fatal("the chair column offers free slots")
+	}
+	week := run(t, d, view(map[string]string{"view": "week", "date": "2026-01-14", "staff": "all"}, manager, now)).Document
+	has(t, week, "Ola")
+	// the booking opens from its block
+	oa := ask("calopen_d_20260114_all", now, manager, nil)
+	oa.Row = "bold1"
+	open := run(t, d, oa).Document
+	if gridOf(t, open)["side_panel"] != true {
+		t.Fatal("the chair booking does not open")
+	}
+	// a week with no chair booking has no chair anywhere
+	empty := run(t, d, view(map[string]string{"view": "week", "date": "2026-01-21", "staff": "all"}, manager, now)).Document
+	lacks(t, empty, "Nail station")
 }
