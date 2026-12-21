@@ -531,11 +531,19 @@ func (e *env) timeGrid(s calState, people []Staff, bs []Booking) (Component, err
 	}
 	m := buildGridModel(e.loc, cols, bs, blocks, e.policy.SlotStepMin, e.now)
 	free := map[int]map[string]map[int64]bool{} // column -> person -> start
+	days := map[engine.Date]slotDay{}           // each date read once (a column per person)
 	for ci, c := range m.Cols {
 		if before(c.date, e.today()) {
 			continue
 		}
-		fs, err := e.freeStarts(c.date, c.people, s.svc)
+		day, ok := days[c.date]
+		if !ok {
+			if day, err = e.loadDay(c.date, ""); err != nil {
+				return nil, err
+			}
+			days[c.date] = day
+		}
+		fs, err := e.freeStartsIn(day, c.people, s.svc)
 		if err != nil {
 			return nil, err
 		}
@@ -782,6 +790,16 @@ func (e *env) panel(s calState, b Booking) []Component {
 // (staff channel, same search as New booking). Unix seconds, so a repeated
 // wall-clock hour stays apart.
 func (e *env) freeStarts(d engine.Date, cols []Staff, svc string) (map[string]map[int64]bool, error) {
+	day, err := e.loadDay(d, "")
+	if err != nil {
+		return nil, err
+	}
+	return e.freeStartsIn(day, cols, svc)
+}
+
+// freeStartsIn is freeStarts on a day already read: the bookings and rules
+// are read once for every person and service (debug till 2026-12-21).
+func (e *env) freeStartsIn(day slotDay, cols []Staff, svc string) (map[string]map[int64]bool, error) {
 	out := map[string]map[int64]bool{}
 	for _, c := range cols {
 		out[c.ID] = map[int64]bool{}
@@ -793,7 +811,7 @@ func (e *env) freeStarts(d engine.Date, cols []Staff, svc string) (map[string]ma
 				continue
 			}
 			req, _ := e.request(sv)
-			slots, err := e.freeSlots(c.ID, req, d, "", "")
+			slots, err := e.freeSlotsIn(day, c.ID, req, "")
 			if err != nil {
 				if isUserError(err) {
 					continue

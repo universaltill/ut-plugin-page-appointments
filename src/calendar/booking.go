@@ -380,24 +380,48 @@ func (e *env) slotRules(date engine.Date, typ string) (engine.SlotRules, error) 
 // freeSlots lists the bookable visits with one staff member on a date
 // (engine.VisitAvailability), ignoring the row a move replaces.
 func (e *env) freeSlots(staffID string, req engine.Request, date engine.Date, ignore, typ string) ([]engine.VisitSlot, error) {
+	day, err := e.loadDay(date, typ)
+	if err != nil {
+		return nil, err
+	}
+	return e.freeSlotsIn(day, staffID, req, ignore)
+}
+
+// slotDay is what a free-slot search on one date reads from the store: the
+// day's bookings and its slot rules. A screen that searches many people and
+// services (freeStarts) reads it once (debug till 2026-12-21: one read per
+// search went past the host's deadline).
+type slotDay struct {
+	date  engine.Date
+	bs    []Booking
+	rules engine.SlotRules
+}
+
+func (e *env) loadDay(date engine.Date, typ string) (slotDay, error) {
+	from, to := e.bounds(date)
+	bs, err := e.deps.Store.Bookings(from, to)
+	if err != nil {
+		return slotDay{}, err
+	}
+	rules, err := e.slotRules(date, typ)
+	if err != nil {
+		return slotDay{}, err
+	}
+	return slotDay{date: date, bs: bs, rules: rules}, nil
+}
+
+// freeSlotsIn is freeSlots on a day already read.
+func (e *env) freeSlotsIn(day slotDay, staffID string, req engine.Request, ignore string) ([]engine.VisitSlot, error) {
 	rs, ok := e.searchResources(staffID, req.Services[0])
 	if !ok {
 		return nil, engine.ErrInvalid
 	}
-	from, to := e.bounds(date)
-	bs, err := e.deps.Store.Bookings(from, to)
-	if err != nil {
-		return nil, err
-	}
+	date, rules := day.date, day.rules
 	var existing []engine.Appointment
-	for _, b := range bs {
+	for _, b := range day.bs {
 		if b.ID != ignore {
 			existing = append(existing, b.Appointment)
 		}
-	}
-	rules, err := e.slotRules(date, typ)
-	if err != nil {
-		return nil, err
 	}
 	all, err := engine.VisitAvailability(e.loc, date, rs, req, existing, ignore, rules, e.policy, e.now)
 	if err != nil {
