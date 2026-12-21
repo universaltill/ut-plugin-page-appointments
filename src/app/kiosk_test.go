@@ -152,3 +152,25 @@ func TestForgedMarkPaid_ByCashierIsRefused(t *testing.T) {
 		t.Fatalf("manager mark paid: %v %q", b.State, b.SaleRef)
 	}
 }
+
+// Final review 2026-12-21 S1: a board_ action the board does not have
+// (board_x) reached the calendar as the board section and drew the day with
+// first names; the board's own refresh, posted without a section code (the
+// kiosk's board carries none), must redraw the board, never the calendar.
+func TestKioskSignIn_BoardActionsNeverReachTheCalendar(t *testing.T) {
+	r, _ := kioskRig(t)
+	for _, a := range []string{"board_x", "k_board_x", "board_", "board_refresh_x"} {
+		out := r.send(t, "ui.action.ask", map[string]any{"view": "appointments.day", "action": a, "locale": "en", "operator": kiosk,
+			"form": map[string]any{"date": "2026-01-14"}})
+		if !refusedForKiosk(out) {
+			t.Errorf("kiosk posted %s: %s", a, out)
+		}
+	}
+	for _, a := range []string{"board_refresh", "k_board_refresh", "zq_board_refresh"} {
+		out := r.send(t, "ui.action.ask", map[string]any{"view": "appointments.day", "action": a, "locale": "en", "operator": kiosk,
+			"form": map[string]any{"date": "2026-01-14"}})
+		if !strings.Contains(out, "appointments.nav.board") || strings.Contains(out, "time_grid") || strings.Contains(out, "Zoe") {
+			t.Errorf("kiosk refresh %s: %s", a, out)
+		}
+	}
+}
