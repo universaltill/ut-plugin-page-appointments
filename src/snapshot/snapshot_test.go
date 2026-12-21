@@ -79,7 +79,7 @@ func TestBuild_ClosedKeySet_7207(t *testing.T) {
 		t.Fatal(err)
 	}
 	top := decode(t, raw)
-	if got, want := keys(top), []string{"appointments", "as_of", "from_utc", "pack", "resources", "to_utc", "truncated", "v", "zone"}; !reflect.DeepEqual(got, want) {
+	if got, want := keys(top), []string{"appointments", "as_of", "from_utc", "links", "pack", "resources", "to_utc", "truncated", "v", "zone"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("top-level keys = %v, want %v", got, want)
 	}
 	a := top["appointments"].([]any)[0].(map[string]any)

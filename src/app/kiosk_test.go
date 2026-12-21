@@ -121,7 +121,7 @@ func TestKioskSignIn_ReplicaSnapshotIsRefused(t *testing.T) {
 	asOf := r.now.Add(-5 * time.Minute).Format(time.RFC3339)
 	h.Snapshots["calendar"] = []byte(`{"v":1,"as_of":"` + asOf + `","zone":"Europe/London","from_utc":"2026-01-14T00:00:00Z","to_utc":"2026-01-17T00:00:00Z","truncated":false,
 	"resources":[{"id":"r1","kind":"staff","name":"Sam","colour":""}],
-	"appointments":[{"id":"a1","r":"r1","s":"2026-01-14T10:30:00Z","e":"2026-01-14T11:00:00Z","b":0,"st":"booked","w":false,"n":"Ann","svc":["Cut"]}]}`)
+	"appointments":[{"id":"a1","r":"r1","s":"2026-01-14T10:30:00Z","e":"2026-01-14T11:00:00Z","b":0,"st":"booked","w":false,"n":"Ann","svc":["Cut"]}],"links":[]}`)
 	for _, p := range []map[string]string{nil, {"tab": "board"}} {
 		out := r.send(t, "ui.view.ask", map[string]any{"view": "appointments.day", "locale": "en", "operator": kiosk, "params": p})
 		if strings.Contains(out, "Ann") || !strings.Contains(out, notAllowed) {
