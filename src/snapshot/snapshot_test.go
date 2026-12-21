@@ -373,3 +373,39 @@ func TestBuild_CarriesTheLabelPack(t *testing.T) {
 		}
 	}
 }
+
+// Final review 2026-12-21 S3: the links cross; ScopeTo keeps a linked
+// sign-in to its person, leaves anyone else alone, and shows no booking when
+// the links are unknown (past MaxLinks, or an older main till).
+func TestLinks_ScopeTo(t *testing.T) {
+	in := base()
+	in.Resources = append(in.Resources, res("r2", "Kim"))
+	in.Bookings = append(in.Bookings, booking("a2", "r2", utc(2026, time.November, 28, 11, 0), 30, engine.Booked, "Bea"))
+	in.Links = []store.StaffLink{{ResourceID: "r2", UserID: "u2"}}
+	raw, err := snapshot.Build(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := snapshot.Decode(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := p.ScopeTo("u2"); len(s.Resources) != 1 || s.Resources[0].ID != "r2" || len(s.Appointments) != 1 || s.Appointments[0].ID != "a2" {
+		t.Fatalf("linked: %+v", s)
+	}
+	if s := p.ScopeTo("u9"); len(s.Appointments) != 2 {
+		t.Fatalf("unlinked: %+v", s)
+	}
+	for i := 0; i <= snapshot.MaxLinks; i++ {
+		in.Links = append(in.Links, store.StaffLink{ResourceID: "r1", UserID: fmt.Sprintf("x%d", i)})
+	}
+	if raw, err = snapshot.Build(in); err != nil {
+		t.Fatal(err)
+	}
+	if p, err = snapshot.Decode(raw); err != nil || p.Links != nil {
+		t.Fatalf("past MaxLinks: %v %+v", err, p.Links)
+	}
+	if s := p.ScopeTo("u9"); len(s.Appointments) != 0 {
+		t.Fatalf("unknown links: %+v", s.Appointments)
+	}
+}
