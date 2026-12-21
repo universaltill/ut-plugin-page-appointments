@@ -204,7 +204,9 @@ func (e *env) people(s *calState, bs []Booking) ([]Staff, *Component) {
 		}
 	}
 	var out []Staff
+	cols := map[string]bool{}
 	for _, st := range e.leadStaffAll() {
+		cols[st.ID] = true
 		if !st.Active && !has[st.ID] {
 			continue
 		}
@@ -212,6 +214,11 @@ func (e *env) people(s *calState, bs []Booking) ([]Staff, *Component) {
 			continue
 		}
 		out = append(out, st)
+	}
+	for _, st := range e.orphanLeads(bs, cols) {
+		if s.who == "all" || st.ID == s.who {
+			out = append(out, st)
+		}
 	}
 	if len(out) == 0 && s.who != "all" {
 		s.who = "all"
@@ -221,6 +228,33 @@ func (e *env) people(s *calState, bs []Booking) ([]Staff, *Component) {
 		out = out[:maxTableCols]
 	}
 	return out, nil
+}
+
+// orphanLeads are the resources that lead a live booking in bs but have no
+// column of their own (not in cols), in name order: a mixed 0.4.1 shop's
+// chair booked on its own is not "who" after the update, yet its stored
+// bookings must stay on the calendar (S4 follow-up 2026-12-21). Such a
+// column draws bookings only; it offers no free time (freeStartsIn).
+func (e *env) orphanLeads(bs []Booking, cols map[string]bool) []Staff {
+	lead := map[string]bool{}
+	for _, b := range bs {
+		if shown(b) && !cols[b.ResourceID] {
+			lead[b.ResourceID] = true
+		}
+	}
+	var out []Staff
+	for _, st := range e.staff {
+		if lead[st.ID] {
+			out = append(out, st)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Name != out[j].Name {
+			return out[i].Name < out[j].Name
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out
 }
 
 // leadStaffAll is every person who serves, in name order (inactive too).
@@ -825,8 +859,8 @@ func (e *env) freeStartsIn(day slotDay, cols []Staff, svc string) (map[string]ma
 	out := map[string]map[int64]bool{}
 	for _, c := range cols {
 		out[c.ID] = map[int64]bool{}
-		if !c.Active || c.ProviderMastered {
-			continue
+		if !c.Active || c.ProviderMastered || !e.isWho(c) {
+			continue // a chair column (orphanLeads) only draws its bookings
 		}
 		for _, sv := range e.services {
 			if !sv.Active || !engine.LedByPerson(sv.Service) || (svc != "" && sv.SKU != svc) {
