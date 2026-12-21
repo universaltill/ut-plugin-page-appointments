@@ -916,6 +916,26 @@ func (r *Repository) IsCurrent(ctx context.Context, id string) (bool, error) {
 	return r.isCurrent(ctx, id)
 }
 
+// HeadOf follows id's chain forward to its live row (the one nothing
+// supersedes); id itself when it is current. A chain longer than maxChain
+// is ErrInvalidInput.
+func (r *Repository) HeadOf(ctx context.Context, id string) (string, error) {
+	h := id
+	for i := 0; ; i++ {
+		if i > maxChain {
+			return "", ErrInvalidInput
+		}
+		rows, err := query(ctx, r.db, SQLHasSuperseder, h)
+		if err != nil {
+			return "", err
+		}
+		if len(rows) == 0 {
+			return h, nil
+		}
+		h = rows[0].str("id")
+	}
+}
+
 func (r *Repository) isCurrent(ctx context.Context, id string) (bool, error) {
 	rows, err := query(ctx, r.db, SQLHasSuperseder, id)
 	return len(rows) == 0, err

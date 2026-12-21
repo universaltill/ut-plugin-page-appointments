@@ -16,7 +16,7 @@ hook `sale.completed` is routed by `app.onSaleCompleted` to
 | Function | State |
 |---|---|
 | `BuildLines` (basket line spec, ref `appt:<id>:<i>`, no price, quote is display only) | Done: used by the till overlay (`src/calendar/overlay.go`, `src/calendar/tillpay.go`). Core prices the line from the catalogue. |
-| `ParseRef`, `HandleSaleCompleted` (match by ref and `ref_plugin`, complete once, two-step checked_in -> in_service -> completed) | Done: only lines whose `ref_plugin` is `PluginID` count; only `sale_type` `sale` counts (a return, a missing or an unknown type completes nothing, fail closed) and a partial sale (a service line removed) completes nothing; redelivery is a no-op. |
+| `ParseRef`, `HandleSaleCompleted` (match by ref and `ref_plugin`, complete once, two-step checked_in -> in_service -> completed) | Done: only lines whose `ref_plugin` is `PluginID` count; only `sale_type` `sale` counts (a return, a missing or an unknown type completes nothing, fail closed) and a partial sale (a service line removed) completes nothing; redelivery is a no-op. A ref to a row that was moved or resized after Add to basket completes the live row of its chain (`adapter.Checkout.Appointment`, final review 2026-12-21 S5). |
 | `Processor.Store` (`Commit`: appointment, events, outbox) | Done: `adapter.Checkout`. The host has no transaction, so the three writes are ordered (state, events, outbox) and `Pending` rebuilds the outbox row of a completed appointment a crash left out. |
 | `Processor.Flush`, `Publisher` (publish, mark only on code 0, republish on next event) | Done: runs on every event and on the schedule tick. |
 | `BuildPayload`, `EventName` | Done (name pinned to manifest.json by a test). |
