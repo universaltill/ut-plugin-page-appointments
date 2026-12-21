@@ -64,7 +64,11 @@ func publishSnapshot(ctx context.Context, repo *store.Repository, d Deps, now ti
 	if err != nil {
 		return err
 	}
-	next, err := snapshot.Build(snapshot.Input{Now: now, Zone: zone, Resources: res, Bookings: bks, Pack: set.LabelPack})
+	links, err := repo.StaffLinks(ctx)
+	if err != nil {
+		return err
+	}
+	next, err := snapshot.Build(snapshot.Input{Now: now, Zone: zone, Resources: res, Bookings: bks, Pack: set.LabelPack, Links: links})
 	if err != nil {
 		return err
 	}
@@ -89,6 +93,11 @@ func replicaAnswer(d Deps, p askPayload, now time.Time) (any, error) {
 		if pl, err = snapshot.Decode(raw); err != nil {
 			found = false
 		}
+	}
+	// the linked rule holds on a replica too (final review 2026-12-21 S3):
+	// the links come in the snapshot (the replica's own table is empty)
+	if op := p.Operator; found && op != nil && op.UserID != "" && !op.IsManager() {
+		pl = pl.ScopeTo(op.UserID)
 	}
 	doc := calendar.ReplicaDocument(pl, found, calendar.ReplicaAsk{Action: p.Action, Params: p.Params, Locale: p.Locale, Now: now})
 	return calendar.Answer{Document: doc}, nil

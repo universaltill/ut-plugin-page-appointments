@@ -4,7 +4,8 @@
 // passes the current bookings and hands the bytes to snapshot_set.
 //
 // The payload has a closed key set. It carries the label pack id (words
-// only), a client's first name and the service names, and never a contact detail, note, deposit, amount, sale
+// only), a client's first name, the service names and the sign-in links
+// (core user id and person id, for the linked rule), and never a contact detail, note, deposit, amount, sale
 // reference, late-cancel flag, origin till or provider id; the builder reads
 // only the fields it copies, and the tests pin the exact keys.
 package snapshot
@@ -36,6 +37,9 @@ const (
 	MaxNameRunes  = 40 // first name and each service name
 	MaxResNameLen = 80
 	MaxColourLen  = 16
+	// MaxLinks caps the sign-in links carried; past it none are sent and a
+	// replica shows a non-manager no booking (it cannot tell who is linked).
+	MaxLinks = 100
 	// RefreshAfter is how old as_of may get on an idle till before Changed
 	// asks for a write: the replica cannot tell an idle main till from an
 	// unreachable one, so the main till says it is alive.
@@ -52,6 +56,16 @@ type Input struct {
 	// Pack is the shop's label pack id (the words replicas draw; no data).
 	// An unknown or empty id is sent as the default pack.
 	Pack string
+	// Links are the sign-in links (migration 0007): a linked non-manager
+	// sees only that person's bookings, on a replica too (final review
+	// 2026-12-21 S3).
+	Links []store.StaffLink
+}
+
+// linkOut is one sign-in link: core's opaque user id and the person's id.
+type linkOut struct {
+	U string `json:"u"`
+	R string `json:"r"`
 }
 
 type resourceOut struct {
@@ -83,6 +97,9 @@ type payload struct {
 	Truncated    bool          `json:"truncated"`
 	Resources    []resourceOut `json:"resources"`
 	Appointments []apptOut     `json:"appointments"`
+	// Links is null in a snapshot from an older main till or past MaxLinks:
+	// unknown, so a replica treats every non-manager as linked to nobody.
+	Links []linkOut `json:"links"`
 }
 
 // Window is [from, to): shop-local today 00:00 to the WindowDays-th local
@@ -126,6 +143,19 @@ func Build(in Input) ([]byte, error) {
 	// resource, so the replica never draws a row on a missing `r`; rows on
 	// an over-cap resource are a truncation, rows on an inactive or unknown
 	// one are simply not shown.
+	if len(in.Links) <= MaxLinks {
+		p.Links = make([]linkOut, 0, len(in.Links))
+		for _, l := range in.Links {
+			p.Links = append(p.Links, linkOut{U: l.UserID, R: l.ResourceID})
+		}
+		sort.Slice(p.Links, func(i, j int) bool {
+			if p.Links[i].U != p.Links[j].U {
+				return p.Links[i].U < p.Links[j].U
+			}
+			return p.Links[i].R < p.Links[j].R
+		})
+	}
+
 	listed, overCap := map[string]bool{}, map[string]bool{}
 	for _, r := range recs {
 		if !r.Active {
@@ -249,6 +279,41 @@ func Decode(raw []byte) (Payload, error) {
 		return payload{}, errors.New("snapshot: unsupported version")
 	}
 	return p, nil
+}
+
+// ScopeTo is what a non-manager sign-in may see of p (the linked rule of
+// the main till's calendar, env.mineOnly): a linked sign-in only its
+// person's column and bookings; with no links known (an older snapshot, or
+// past MaxLinks) no booking at all; anyone else all of it.
+func (p payload) ScopeTo(userID string) payload {
+	if p.Links == nil {
+		p.Appointments = []apptOut{}
+		return p
+	}
+	who := ""
+	for _, l := range p.Links {
+		if l.U == userID {
+			who = l.R
+			break
+		}
+	}
+	if who == "" {
+		return p
+	}
+	var res []resourceOut
+	for _, r := range p.Resources {
+		if r.ID == who {
+			res = append(res, r)
+		}
+	}
+	rows := []apptOut{}
+	for _, a := range p.Appointments {
+		if a.R == who {
+			rows = append(rows, a)
+		}
+	}
+	p.Resources, p.Appointments = res, rows
+	return p
 }
 
 // Times parses the payload's instants (as_of, from_utc, to_utc).
