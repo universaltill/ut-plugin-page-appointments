@@ -132,8 +132,9 @@ func (s *Store) Services() ([]calendar.ServiceInfo, error) {
 		if !ok {
 			it = Item{Name: v.SKU}
 		}
-		v.Active = v.Active && ok && it.Active
-		out[i] = calendar.ServiceInfo{Service: v, Name: it.Name, Price: it.Price}
+		missing := v.Active && !(ok && it.Active)
+		v.Active = v.Active && !missing
+		out[i] = calendar.ServiceInfo{Service: v, Name: it.Name, Price: it.Price, NotInCatalogue: missing}
 	}
 	return out, nil
 }

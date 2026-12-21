@@ -17,6 +17,7 @@ var userErrors = []error{
 	engine.ErrDepositInvalid, engine.ErrAmountTooLarge,
 	ErrNameRequired, ErrNameTooLong, ErrNameInvalid,
 	errActorRequired, errSlotTaken, errDatePast, errTimeInvalid, errProviderMove, errNoStaff, errGone,
+	errStaffAllInactive, errNoServiceAdded, errServicesInactive,
 	errAckRequired, errManagerRequired,
 }
 

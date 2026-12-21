@@ -24,11 +24,14 @@ type Staff struct {
 }
 
 // ServiceInfo is a service with the catalogue name and the live price shown
-// as the quote on the booking line.
+// as the quote on the booking line. NotInCatalogue marks a service switched
+// on in the appointments settings that is still not bookable because the
+// till's catalogue has no active item with its SKU (Active is then false).
 type ServiceInfo struct {
 	engine.Service
-	Name  string
-	Price money.Money
+	Name           string
+	Price          money.Money
+	NotInCatalogue bool
 }
 
 // Shop holds the shop facts the calendar needs.

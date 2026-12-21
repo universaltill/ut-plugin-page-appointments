@@ -16,7 +16,11 @@ var (
 	errDatePast      = errors.New("date_past")
 	errTimeInvalid   = errors.New("time_invalid")
 	errProviderMove  = errors.New("provider_move")
-	errNoStaff       = errors.New("no_staff")
+	// Setup gaps of New booking (bug 1220): each says exactly what is missing.
+	errNoStaff          = errors.New("no_staff")
+	errStaffAllInactive = errors.New("staff_all_inactive")
+	errNoServiceAdded   = errors.New("no_service_added")
+	errServicesInactive = errors.New("services_all_inactive")
 )
 
 const (
@@ -46,6 +50,36 @@ func (e *env) bookableStaff() []Staff {
 		}
 	}
 	return out
+}
+
+// setupGap is the notice for what stops a booking from being made (staff
+// first, then services), or nil when a staff member and a service are
+// bookable.
+func (e *env) setupGap() Component {
+	if len(e.bookableStaff()) == 0 {
+		for _, s := range e.staff {
+			if !s.ProviderMastered {
+				return e.errNotice(errStaffAllInactive)
+			}
+		}
+		return e.errNotice(errNoStaff)
+	}
+	if len(e.activeServiceOptions()) > 0 {
+		return nil
+	}
+	if len(e.services) == 0 {
+		return e.errNotice(errNoServiceAdded)
+	}
+	var skus []string
+	for _, s := range e.services {
+		if s.NotInCatalogue {
+			skus = append(skus, s.SKU)
+		}
+	}
+	if len(skus) > 0 {
+		return notice("error", e.t.lit("appt.cal.err.service_not_in_catalogue", strings.Join(skus, ", ")))
+	}
+	return e.errNotice(errServicesInactive)
 }
 
 func (e *env) canOverride() bool { return e.policy.AllowDoubleBooking && e.op.IsManager() }
@@ -150,8 +184,8 @@ func (e *env) newBooking(date engine.Date, lead ...Component) (*Document, error)
 // back, so a refusal never costs them their entries.
 func (e *env) newBookingWith(f bookingForm, lead ...Component) (*Document, error) {
 	date := f.date
-	if len(e.bookableStaff()) == 0 || len(e.activeServiceOptions()) == 0 {
-		return e.dayDocument(date, e.errNotice(errNoStaff))
+	if gap := e.setupGap(); gap != nil {
+		return e.dayDocument(date, gap)
 	}
 	doc := &Document{Version: 1, Title: Key("appt.cal.new_booking")}
 	doc.Components = append(doc.Components, lead...)
