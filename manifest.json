@@ -1,14 +1,14 @@
 {
   "id": "com.universaltill.page-appointments",
   "name": "Appointments",
-  "version": "0.4.2",
-  "description": "Own appointment calendar for service shops: day calendar, walk-in queue, check-in, completion with a paid receipt, and staff, services and hours setup. Bookings are kept in the plugin's own database on this till.",
+  "version": "0.5.0",
+  "description": "Own appointment calendar for service shops: day and week calendar where a time is picked on the grid, each person's own calendar for their sign-in, walk-in queue with call-next and a queue board for a customer screen, check-in, completion with a paid receipt, a waiting list for freed times, visits that hold a room or a chair with processing gaps, protected times, and staff, rooms, services and hours setup. Bookings are kept in the plugin's own database on this till.",
   "author": "Universal Till",
   "website": "https://universaltill.com",
   "canonical_type": "page",
   "runtime": "wasm",
   "device_arch": "any",
-  "min_pos_version": "1.0.0",
+  "min_pos_version": "0.43.0",
   "countries": [
     "GB"
   ],
@@ -21,12 +21,15 @@
     "view:sales",
     "view:inventory",
     "view:shop",
-    "records:sync"
+    "view:users",
+    "records:sync",
+    "customers:pick"
   ],
   "views_used": [
     "catalog.items.v1",
     "sales.receipts.v1",
-    "shop.context.v2"
+    "shop.context.v2",
+    "users.list.v1"
   ],
   "db": {
     "migrations": "db/migrations"
@@ -59,6 +62,10 @@
     {
       "event": "sale.completed",
       "action": "sale.completed"
+    },
+    {
+      "event": "customer.erased",
+      "action": "customer.erased"
     }
   ],
   "locales": [
@@ -68,18 +75,11 @@
     {
       "type": "page",
       "key": "calendar",
-      "label": "appt.cal.title",
+      "label": "appointments.nav.appointments",
       "route": "/plugin/appointments",
       "view": "appointments.day",
-      "sort_order": 10
-    },
-    {
-      "type": "page",
-      "key": "today",
-      "label": "appointments.nav.today",
-      "route": "/plugin/appointments/today",
-      "view": "appointments.today",
-      "sort_order": 11
+      "sort_order": 10,
+      "icon_name": "calendar"
     },
     {
       "type": "page",
@@ -87,47 +87,10 @@
       "label": "appointments.nav.till",
       "route": "/plugin/appointments/till",
       "view": "appointments.till",
-      "sort_order": 12
-    },
-    {
-      "type": "page",
-      "key": "resources",
-      "label": "appointments.admin.resources.title",
-      "route": "/plugin/appointments/resources",
-      "view": "appointments.resources",
-      "sort_order": 20
-    },
-    {
-      "type": "page",
-      "key": "services",
-      "label": "appointments.admin.services.title",
-      "route": "/plugin/appointments/services",
-      "view": "appointments.services",
-      "sort_order": 21
-    },
-    {
-      "type": "page",
-      "key": "hours",
-      "label": "appointments.admin.hours.title",
-      "route": "/plugin/appointments/hours",
-      "view": "appointments.hours",
-      "sort_order": 22
-    },
-    {
-      "type": "page",
-      "key": "timeoff",
-      "label": "appointments.admin.timeoff.title",
-      "route": "/plugin/appointments/timeoff",
-      "view": "appointments.timeoff",
-      "sort_order": 23
-    },
-    {
-      "type": "page",
-      "key": "settings",
-      "label": "appointments.admin.settings.title",
-      "route": "/plugin/appointments/settings",
-      "view": "appointments.settings",
-      "sort_order": 24
+      "sort_order": 12,
+      "config": {
+        "overlay_only": true
+      }
     },
     {
       "type": "button",

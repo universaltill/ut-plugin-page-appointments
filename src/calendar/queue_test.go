@@ -76,7 +76,7 @@ func TestQueue_SeatWhenChairFree(t *testing.T) {
 	d := newDeps(f)
 	now := jan14(t, 10, 0)
 	run(t, d, ask("queue_add", now, cashier, map[string]any{"first_name": "Sam", "service": "cut", "staff": "any"}))
-	seat := actionWithPrefix(t, run(t, d, ask("", now, cashier, nil)).Document, "seat_")
+	seat := actionWithPrefix(t, run(t, d, walkins(now, cashier)).Document, "seat_")
 	ans := run(t, d, ask(seat, now, cashier, nil))
 	has(t, ans.Document, "Sam is seated with Ana.")
 	if len(f.queue) != 0 || len(f.rows) != 1 {
@@ -104,9 +104,9 @@ func TestQueue_SeatRefusedWhileEveryChairBusy(t *testing.T) {
 	d := newDeps(f)
 	now := jan14(t, 10, 5)
 	run(t, d, ask("queue_add", now, cashier, map[string]any{"first_name": "Sam", "service": "cut", "staff": "any"}))
-	seat := actionWithPrefix(t, run(t, d, ask("", now, cashier, nil)).Document, "seat_")
+	seat := actionWithPrefix(t, run(t, d, walkins(now, cashier)).Document, "seat_")
 	ans := run(t, d, ask(seat, now, cashier, nil))
-	has(t, ans.Document, "No chair is free yet. The earliest is 11:00 with Ana.")
+	has(t, ans.Document, "No one is free yet. The earliest is 11:00 with Ana.")
 	if len(f.queue) != 1 || len(f.rows) != 2 {
 		t.Fatal("seated onto a busy chair")
 	}
@@ -118,10 +118,10 @@ func TestQueue_NoChairAtAll(t *testing.T) {
 	f.staff = append(f.staff, Staff{Resource: engine.Resource{ID: "x", Active: false}, Name: "Gone"})
 	f.queue = []Queued{{FirstName: "Sam", ServiceSKU: "cut", Walkin: engine.Walkin{ID: "w1", Seq: 1, Arrived: jan14(t, 9, 0), DurationMin: 30}}}
 	d := newDeps(f)
-	ans := run(t, d, ask("", jan14(t, 9, 0), cashier, nil))
-	has(t, ans.Document, "No chair free in the next days")
+	ans := run(t, d, walkins(jan14(t, 9, 0), cashier))
+	has(t, ans.Document, "No one is free in the next days")
 	ans = run(t, d, ask("seat_w1", jan14(t, 9, 0), cashier, nil))
-	has(t, ans.Document, "No chair free in the next days")
+	has(t, ans.Document, "No one is free in the next days")
 }
 
 func TestQueue_Drop(t *testing.T) {
@@ -156,14 +156,21 @@ func TestOverlay_TodayAndQuickCheckIn(t *testing.T) {
 	now := jan14(t, 9, 50)
 	ov := Ask{View: ViewToday, Locale: "en", Now: now, Operator: cashier}
 	doc := run(t, d, ov).Document
-	rows := rowsOf(doc)
-	if len(rows) != 2 || rows[0][1] != "Bo" || rows[1][1] != "Ana" {
+	// one tappable row per visit, in time order (tillpay.go)
+	var rows []string
+	for _, c := range doc.Components {
+		if a, _ := c["action"].(string); strings.HasPrefix(a, "sel_") {
+			rows = append(rows, a)
+		}
+	}
+	if strings.Join(rows, ",") != "sel_b,sel_a" {
 		t.Fatalf("%v", rows)
 	}
-	has(t, doc, "1 walk-in(s) waiting")
-	if !hasAction(doc, "ci_a") || hasAction(doc, "ci_b") || !hasAction(doc, "opencal") {
+	has(t, doc, "1 walk-in waiting.")
+	if !hasAction(doc, "opencal") {
 		t.Fatal(text(doc))
 	}
+	// the old one-tap check-in still answers a stale screen
 	ov.Action = "ci_a"
 	ans := run(t, d, ov)
 	has(t, ans.Document, "Check in done for Ana.")
@@ -186,8 +193,14 @@ func TestOverlay_ManyBookingsCapped(t *testing.T) {
 		f.add(t, "b"+string(rune('a'+i)), "st1", engine.Booked, jan14(t, 9, 0).Add(time.Duration(i)*20*time.Minute), 15, "Ana")
 	}
 	doc := run(t, newDeps(f), Ask{View: ViewToday, Locale: "en", Now: jan14(t, 8, 0)}).Document
-	if len(rowsOf(doc)) != 8 {
-		t.Fatal(len(rowsOf(doc)))
+	n := 0
+	for _, c := range doc.Components {
+		if a, _ := c["action"].(string); strings.HasPrefix(a, "sel_") {
+			n++
+		}
+	}
+	if n != 8 {
+		t.Fatal(n)
 	}
 	has(t, doc, "4 more today")
 }
@@ -243,7 +256,7 @@ func TestI18n_EverySourceKeyExistsAndNoneIsUnused(t *testing.T) {
 				dyn = true
 			}
 		}
-		if strings.HasPrefix(k, "appt.cal.wd.") || strings.HasPrefix(k, "appt.cal.timeoff.") {
+		if strings.HasPrefix(k, "appt.cal.wd.") || strings.HasPrefix(k, "appt.cal.wdl.") || strings.HasPrefix(k, "appt.cal.month.") || strings.HasPrefix(k, "appt.cal.mons.") {
 			dyn = true // built with fmt in env.go / dayview.go
 		}
 		if !dyn {
@@ -276,7 +289,7 @@ func TestI18n_EveryErrorAndStateHasText(t *testing.T) {
 		}
 	}
 	// placeholders match the arguments the code passes (a few risky ones)
-	for k, want := range map[string]int{"appt.cal.booked": 3, "appt.cal.moved": 3, "appt.cal.confirm_q": 3, "appt.cal.d_time": 2, "appt.cal.times_for": 3} {
+	for k, want := range map[string]int{"appt.cal.booked": 3, "appt.cal.moved": 3, "appt.cal.confirm_q": 3, "appt.cal.d_when": 4, "appt.cal.times_free.one": 3, "appt.cal.times_free.other": 3} {
 		if n := strings.Count(en[k], "%"); n != want {
 			t.Errorf("%s has %d verbs, want %d", k, n, want)
 		}
@@ -292,7 +305,7 @@ func TestI18n_UnknownLocaleFallsBackAndMissingKeyIsVisible(t *testing.T) {
 	}
 	f := newFake(t)
 	doc := run(t, newDeps(f), Ask{View: ViewDay, Locale: "fa-IR", Now: jan14(t, 8, 0)}).Document
-	has(t, doc, "Wed 2026-01-14")
+	has(t, doc, "14 January 2026")
 }
 
 func TestI18n_LongLocaleTextStaysInLimits(t *testing.T) {

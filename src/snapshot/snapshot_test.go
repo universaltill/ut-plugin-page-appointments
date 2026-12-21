@@ -79,7 +79,7 @@ func TestBuild_ClosedKeySet_7207(t *testing.T) {
 		t.Fatal(err)
 	}
 	top := decode(t, raw)
-	if got, want := keys(top), []string{"appointments", "as_of", "from_utc", "resources", "to_utc", "truncated", "v", "zone"}; !reflect.DeepEqual(got, want) {
+	if got, want := keys(top), []string{"appointments", "as_of", "from_utc", "links", "pack", "resources", "to_utc", "truncated", "v", "zone"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("top-level keys = %v, want %v", got, want)
 	}
 	a := top["appointments"].([]any)[0].(map[string]any)
@@ -100,6 +100,10 @@ func TestBuild_ClosedKeySet_7207(t *testing.T) {
 	}
 	if svc := a["svc"].([]any); len(svc) != 1 || svc[0] != "Skin fade" {
 		t.Errorf("svc = %v", svc)
+	}
+	// the label pack id (round 3): words only; no pack set = the default
+	if top["pack"] != "generic" {
+		t.Fatalf("pack = %v", top["pack"])
 	}
 	if top["v"] != float64(1) || top["zone"] != "Europe/London" || top["truncated"] != false || top["as_of"] != "2026-11-28T09:15:00Z" {
 		t.Errorf("header = %v", top)
@@ -352,5 +356,56 @@ func TestBuild_AppointmentsOnlyOnListedResources_7207(t *testing.T) {
 	raw, _ = snapshot.Build(in)
 	if decode(t, raw)["truncated"] != false {
 		t.Error("inactive resource rows flagged truncated")
+	}
+}
+
+// Round 3: the shop's label pack travels with the snapshot so a replica uses
+// the same words; an unknown id is sent as the default pack.
+func TestBuild_CarriesTheLabelPack(t *testing.T) {
+	for in, want := range map[string]string{"clinic": "clinic", "barber": "barber", "": "generic", "../x": "generic"} {
+		raw, err := snapshot.Build(snapshot.Input{Now: time.Date(2026, 11, 28, 9, 15, 0, 0, time.UTC), Zone: time.UTC, Pack: in})
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := snapshot.Decode(raw)
+		if err != nil || p.Pack != want {
+			t.Errorf("pack %q -> %q (%v), want %q", in, p.Pack, err, want)
+		}
+	}
+}
+
+// Final review 2026-12-21 S3: the links cross; ScopeTo keeps a linked
+// sign-in to its person, leaves anyone else alone, and shows no booking when
+// the links are unknown (past MaxLinks, or an older main till).
+func TestLinks_ScopeTo(t *testing.T) {
+	in := base()
+	in.Resources = append(in.Resources, res("r2", "Kim"))
+	in.Bookings = append(in.Bookings, booking("a2", "r2", utc(2026, time.November, 28, 11, 0), 30, engine.Booked, "Bea"))
+	in.Links = []store.StaffLink{{ResourceID: "r2", UserID: "u2"}}
+	raw, err := snapshot.Build(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := snapshot.Decode(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := p.ScopeTo("u2"); len(s.Resources) != 1 || s.Resources[0].ID != "r2" || len(s.Appointments) != 1 || s.Appointments[0].ID != "a2" {
+		t.Fatalf("linked: %+v", s)
+	}
+	if s := p.ScopeTo("u9"); len(s.Appointments) != 2 {
+		t.Fatalf("unlinked: %+v", s)
+	}
+	for i := 0; i <= snapshot.MaxLinks; i++ {
+		in.Links = append(in.Links, store.StaffLink{ResourceID: "r1", UserID: fmt.Sprintf("x%d", i)})
+	}
+	if raw, err = snapshot.Build(in); err != nil {
+		t.Fatal(err)
+	}
+	if p, err = snapshot.Decode(raw); err != nil || p.Links != nil {
+		t.Fatalf("past MaxLinks: %v %+v", err, p.Links)
+	}
+	if s := p.ScopeTo("u9"); len(s.Appointments) != 0 {
+		t.Fatalf("unknown links: %+v", s.Appointments)
 	}
 }

@@ -16,6 +16,7 @@ package plugins
 //	APPT_ARTIFACT=... go test ./internal/plugins -run TestAppointmentsRealHost_7115
 
 import (
+	"context"
 	"encoding/json"
 	"regexp"
 	"strings"
@@ -29,7 +30,7 @@ func (h *apptEv) sendAt(ts time.Time, typ string, payload any) string {
 	h.t.Helper()
 	w := NewWasmRuntime(h.t.TempDir())
 	defer w.Close(h.ctx)
-	if err := w.load(h.id, "1.0.0", h.wasm); err != nil {
+	if err := w.load(context.Background(), h.id, "1.0.0", h.wasm); err != nil {
 		h.t.Fatalf("load: %v", err)
 	}
 	w.mu.Lock()
@@ -102,19 +103,28 @@ func TestAppointmentsRealHost_7115(t *testing.T) {
 	if o := view("appointments.till"); strings.Contains(o, `"type":"suggestions"`) || !strings.Contains(o, "appt.cal.till_hint") {
 		t.Fatalf("booked visit: %s", o)
 	}
-	// 4. check in from the overlay (view appointments.till): the answer is the
-	// till document with the Take-to-till section
-	tok := regexp.MustCompile(`"action":"ci_([0-9a-f_]{36})"`).FindStringSubmatch(view("appointments.till"))
+	// 4. take the visit to the till from the popup (view appointments.till,
+	// 0.9 UI): a row opens the visit, Start service puts it in the chair and
+	// the answer is the visit with Add to basket (core suggestions)
+	selRE := regexp.MustCompile(`"action":"sel_([0-9a-f_]{36})"`)
+	tok := selRE.FindStringSubmatch(view("appointments.till"))
 	if tok == nil {
-		t.Fatalf("no check-in button in the till view")
+		t.Fatalf("no visit row in the till view")
 	}
 	id := strings.ReplaceAll(tok[1], "_", "-")
-	out := act("appointments.till", "ci_"+tok[1], nil)
+	if o := act("appointments.till", "sel_"+tok[1], nil); !strings.Contains(o, `"action":"start_`+tok[1]+`"`) || strings.Contains(o, `"type":"suggestions"`) {
+		t.Fatalf("the booked visit should offer Start service and no basket yet: %s", o)
+	}
+	out := act("appointments.till", "start_"+tok[1], nil)
 	ref := "appt:" + id + ":0"
-	for _, want := range []string{`"type":"suggestions"`, `"ref":"` + ref + `"`, `"sku":"cut"`, `"qty":1`, `"literal":"Haircut"`, `"literal":"Take to till: 10:00, Zoe"`} {
+	for _, want := range []string{`"type":"suggestions"`, `"ref":"` + ref + `"`, `"sku":"cut"`, `"qty":1`, `"literal":"Haircut"`} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("till answer lacks %s:\n%s", want, out)
 		}
+	}
+	// the popup's list now has the Take-to-till section for the visit
+	if o := view("appointments.till"); !strings.Contains(o, `"literal":"Take to till: 10:00, Zoe"`) || !strings.Contains(o, `"ref":"`+ref+`"`) {
+		t.Fatalf("till list after Start service:\n%s", o)
 	}
 	// the pick buttons (everything inside "suggestions") carry no client name
 	// or amount; the heading and the table may show the first name
@@ -163,7 +173,7 @@ func TestAppointmentsRealHost_7115(t *testing.T) {
 	h.sendAt(now, "sale.completed", sale("sale-x1", "sale", "com.evil.plugin", ref))
 	h.sendAt(now, "sale.completed", sale("sale-x2", "return", h.id, ref))
 	h.sendAt(now, "sale.completed", sale("sale-x3", "sale", "", ""))
-	if s, _ := state(); s != "checked_in" {
+	if s, _ := state(); s != "in_service" {
 		t.Fatalf("a foreign, return or ref-less sale moved the visit to %s", s)
 	}
 	// the real thing, delivered three times
@@ -181,14 +191,19 @@ func TestAppointmentsRealHost_7115(t *testing.T) {
 	}
 	t.Logf("outbox published flag: %s (event_publish result of the real host)", h.rows(`SELECT published FROM completion_outbox WHERE appointment_id = ?`, id))
 
-	// 6. switch OFF again: a new checked-in visit is not completed by a sale
+	// 6. switch OFF again: a new visit in the chair is not completed by a sale
 	h.create("Kim", 11, 0, nil)
-	tok2 := regexp.MustCompile(`"action":"ci_([0-9a-f_]{36})"`).FindStringSubmatch(view("appointments.till"))
+	var tok2 []string
+	for _, m := range selRE.FindAllStringSubmatch(view("appointments.till"), -1) {
+		if m[1] != tok[1] {
+			tok2 = m
+		}
+	}
 	if tok2 == nil {
-		t.Fatal("no check-in button for the second visit")
+		t.Fatal("no row for the second visit")
 	}
 	id2 := strings.ReplaceAll(tok2[1], "_", "-")
-	act("appointments.till", "ci_"+tok2[1], nil)
+	act("appointments.till", "start_"+tok2[1], nil)
 	settings["checkout_handoff"] = false
 	act("appointments.settings", "save_settings", settings)
 	if o := view("appointments.till"); strings.Contains(o, "suggestions") {
@@ -197,7 +212,7 @@ func TestAppointmentsRealHost_7115(t *testing.T) {
 	h.sendAt(now, "sale.completed", sale("sale-off", "sale", h.id, "appt:"+id2+":0"))
 	var rows []map[string]any
 	_ = json.Unmarshal([]byte(h.rows(`SELECT state FROM appointments WHERE id = ?`, id2)), &rows)
-	if len(rows) != 1 || rows[0]["state"] != "checked_in" {
+	if len(rows) != 1 || rows[0]["state"] != "in_service" {
 		t.Fatalf("switch off, the sale still completed the visit: %v", rows)
 	}
 	// 7. privacy: the raw tables hold no client data beyond the first name

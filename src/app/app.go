@@ -45,6 +45,9 @@ const (
 	evActionAsk = "ui.action.ask"
 	// evSaleCompleted is core's sale.completed (manifest hook, ut-docs#7115).
 	evSaleCompleted = "sale.completed"
+	// evCustomerErased is core's customer.erased (manifest hook, owner
+	// 2026-12-16): the erased customer's bookings lose their link.
+	evCustomerErased = "customer.erased"
 )
 
 // Publisher is event_publish (checkout.Publisher), so tests can fake it.
@@ -59,6 +62,16 @@ type Deps struct {
 	// ShopCurrency reads the till's currency (shop.context.v2); nil skips the
 	// first-run seeding of the plugin's currency setting.
 	ShopCurrency func() (string, error)
+	// ShopName reads the shop's name (shop.context.v2) for the queue board
+	// title; nil or an error shows the board's own title.
+	ShopName func() (string, error)
+	// Users lists the till's sign-ins (users.list.v1) for the calendar's
+	// link page; nil: the page says the till did not share them.
+	Users func() ([]calendar.TillUser, error)
+	// Customers reads core's first names of customer ids (customers:pick,
+	// owner 2026-12-16); called with nil it only probes the grant. nil: the
+	// calendar keeps first names only.
+	Customers func(ids []string) (map[string]string, error)
 	// Records is the plugin-records channel for the replica snapshot; nil
 	// disables it.
 	Records Records
@@ -71,7 +84,7 @@ type Deps struct {
 // Handlers returns the SDK handler table.
 func Handlers(d Deps) plugin.Handlers {
 	h := func(ev plugin.Event) (any, error) { return handle(d, ev) }
-	return plugin.Handlers{evViewAsk: h, evActionAsk: h, evSaleCompleted: h, TickEvent: h}
+	return plugin.Handlers{evViewAsk: h, evActionAsk: h, evSaleCompleted: h, evCustomerErased: h, TickEvent: h}
 }
 
 type fixedClock struct{ t time.Time }
@@ -97,6 +110,8 @@ type askPayload struct {
 	Params   map[string]string  `json:"params"`
 	Locale   string             `json:"locale"`
 	Operator *calendar.Operator `json:"operator"`
+	// Row is core's table row key (ut-docs#7468), only on a row button post.
+	Row string `json:"row"`
 }
 
 func eventTime(d Deps, ev plugin.Event) time.Time {
@@ -126,6 +141,8 @@ func handle(d Deps, ev plugin.Event) (any, error) {
 		return nil, tick(ctx, repo, proc, d, now)
 	case evSaleCompleted:
 		return nil, onSaleCompleted(ctx, d, repo, proc, ev)
+	case evCustomerErased:
+		return nil, onCustomerErased(ctx, repo, ev)
 	case evViewAsk, evActionAsk:
 	default:
 		return nil, nil
@@ -135,11 +152,49 @@ func handle(d Deps, ev plugin.Event) (any, error) {
 		return nil, fmt.Errorf("appointments: bad ask: %w", err)
 	}
 	if d.isReplica() {
+		if isKiosk(p.Operator) {
+			// the snapshot names clients and a replica has no board (P5)
+			return kioskRefusal(), nil
+		}
 		// A replica writes no appointment data and offers no action: every
 		// page is the main till's read-only snapshot (design 7207 section 5).
 		return replicaAnswer(d, p, now)
 	}
 	seedCurrency(ctx, repo, d)
+	onPage := p.View == calendar.ViewDay // the one Appointments page
+	st := &adapter.Store{Ctx: ctx, Repo: repo, Catalogue: d.Catalogue, OriginTill: OriginTill, Customers: d.Customers}
+	linked, err := calendar.Deps{Store: st}.LinkedOnly(p.Operator)
+	if err != nil {
+		return nil, err
+	}
+	// The one role -> sections rule (allowed) guards every section's view
+	// and action, with or without its section code, before it runs.
+	guard := sectionOf(p)
+	sec := pickSection(&p)
+	if sec != nil {
+		guard = sec
+	} else if guard != nil && guard.view == calendar.ViewBoard {
+		// the board's own refresh, posted bare: the board answers it,
+		// never the calendar (final review 2026-12-21 S1)
+		sec, p.View = guard, calendar.ViewBoard
+	}
+	kiosk := isKiosk(p.Operator)
+	if !allowedAs(guard, p.Operator.IsManager(), linked, kiosk) {
+		if kiosk {
+			return kioskRefusal(), nil
+		}
+		return refusal(guard), nil
+	}
+	ans, err := answer(ctx, d, repo, proc, ev, p, ids, now)
+	if err != nil || !onPage {
+		return ans, err
+	}
+	// the kiosk's board has no section navigation (nothing else to open)
+	return decorate(ans, sec, p.Operator, linked || kiosk)
+}
+
+// answer asks the calendar or the admin pages.
+func answer(ctx context.Context, d Deps, repo *store.Repository, proc *checkout.Processor, ev plugin.Event, p askPayload, ids func() string, now time.Time) (any, error) {
 	if isCalendar(p.View) {
 		if ev.Type == evViewAsk {
 			// Only the cheap, day-bounded part of the retention purge runs on
@@ -149,10 +204,10 @@ func handle(d Deps, ev plugin.Event) (any, error) {
 			_ = purgeQueue(ctx, repo)
 			_ = proc.Flush()
 		}
-		st := &adapter.Desk{Store: &adapter.Store{Ctx: ctx, Repo: repo, Catalogue: d.Catalogue, OriginTill: OriginTill},
+		st := &adapter.Desk{Store: &adapter.Store{Ctx: ctx, Repo: repo, Catalogue: d.Catalogue, OriginTill: OriginTill, Customers: d.Customers},
 			Proc: proc, Source: d.Receipts}
-		deps := calendar.Deps{Store: st, IDs: ids, Route: "/plugin/appointments"}
-		a := calendar.Ask{View: p.View, Form: p.Form, Params: p.Params, Locale: p.Locale, Operator: p.Operator, Now: now}
+		deps := calendar.Deps{Store: st, IDs: ids, Route: "/plugin/appointments", ShopName: shopName(d), Users: d.Users}
+		a := calendar.Ask{View: p.View, Form: p.Form, Params: p.Params, Locale: p.Locale, Operator: p.Operator, Row: p.Row, Now: now}
 		if ev.Type == evActionAsk {
 			a.Action = p.Action
 		}
@@ -165,7 +220,7 @@ func handle(d Deps, ev plugin.Event) (any, error) {
 		}
 		return ans, nil
 	}
-	h := &admin.Handler{Repo: repo, NewID: ids, Prices: prices(d)}
+	h := &admin.Handler{Repo: repo, NewID: ids, Prices: prices(d), Names: names(d)}
 	op := toAdminOperator(p.Operator)
 	var (
 		resp admin.Response
@@ -179,7 +234,7 @@ func handle(d Deps, ev plugin.Event) (any, error) {
 	if ev.Type == evViewAsk {
 		resp, err = h.HandleView(ctx, admin.ViewRequest{View: p.View, Params: p.Params, Locale: p.Locale, Operator: op})
 	} else {
-		resp, err = h.HandleAction(ctx, admin.ActionRequest{View: p.View, Action: p.Action, Form: p.Form, Invalid: p.Invalid, Locale: p.Locale, Operator: op})
+		resp, err = h.HandleAction(ctx, admin.ActionRequest{View: p.View, Action: p.Action, Row: p.Row, Form: p.Form, Invalid: p.Invalid, Locale: p.Locale, Operator: op})
 	}
 	if err != nil {
 		return nil, err
@@ -188,7 +243,23 @@ func handle(d Deps, ev plugin.Event) (any, error) {
 }
 
 func isCalendar(view string) bool {
-	return view == calendar.ViewDay || view == calendar.ViewToday || view == calendar.ViewTill
+	return view == calendar.ViewDay || view == calendar.ViewToday || view == calendar.ViewTill || view == calendar.ViewBoard ||
+		view == calendar.ViewWaitlist
+}
+
+// shopName adapts the host's shop name for the board title: an error (the
+// host refused the view) shows the board's own title, never an error page.
+func shopName(d Deps) func() string {
+	if d.ShopName == nil {
+		return nil
+	}
+	return func() string {
+		n, err := d.ShopName()
+		if err != nil {
+			return ""
+		}
+		return n
+	}
 }
 
 func toAdminOperator(o *calendar.Operator) *admin.Operator {
@@ -308,6 +379,21 @@ func prices(d Deps) admin.PriceLookup {
 			return 0, false
 		}
 		return it.Price, true
+	}
+}
+
+// names reads a service's catalogue name for the admin pages (nil: none).
+func names(d Deps) func(string) (string, bool) {
+	if d.Catalogue == nil {
+		return nil
+	}
+	return func(sku string) (string, bool) {
+		items, err := d.Catalogue.Items([]string{sku})
+		it, ok := items[sku]
+		if err != nil || !ok {
+			return "", false
+		}
+		return it.Name, true
 	}
 }
 

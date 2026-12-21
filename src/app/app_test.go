@@ -169,3 +169,16 @@ func TestNamesMatchTheManifest(t *testing.T) {
 		t.Fatalf("manifest %+v vs %s / %s", m, app.PluginID, app.TickEvent)
 	}
 }
+
+// Core posts a table row button's key as a top-level "row" (ut-docs#7468):
+// it reaches the calendar, which re-validates it (here: a free-slot key of
+// the time grid; nobody works then, so it is refused on that day's calendar).
+func TestRowKeyReachesTheCalendar(t *testing.T) {
+	r := newRig(t)
+	repo := store.New(r.db, nil, nil, "main")
+	_ = repo.SaveResource(context.Background(), store.ResourceRecord{Resource: engine.Resource{ID: "st1", Kind: "staff", Active: true}, DisplayName: "Ana"})
+	out := r.send(t, "ui.action.ask", map[string]any{"view": "appointments.day", "action": "calpick_d_20300107_all", "locale": "en", "row": "t203001071000.sst1"})
+	if !strings.Contains(out, "2030-01-07") || !strings.Contains(out, "time_grid") {
+		t.Fatalf("row key lost: %s", out)
+	}
+}

@@ -129,3 +129,25 @@ func TestReplicaWithoutSnapshot(t *testing.T) {
 		t.Fatalf("%s", out)
 	}
 }
+
+// Round 3: the published snapshot carries the shop's label pack, so the
+// replica page uses the same words as the main till.
+func TestPublishedSnapshotCarriesTheLabelPack(t *testing.T) {
+	r, h := snapRig(t, false)
+	seed(t, r)
+	repo := store.New(r.db, nil, nil, "main")
+	s, err := repo.Settings(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.LabelPack = "clinic"
+	if err := repo.SaveSettings(context.Background(), s); err != nil {
+		t.Fatal(err)
+	}
+	r.send(t, "ui.action.ask", map[string]any{"view": "appointments.day", "action": "queue_add", "locale": "en",
+		"form": map[string]any{"first_name": "Sam", "service": "cut", "staff": "any"}})
+	p, err := snapshot.Decode(h.Snapshots["calendar"])
+	if err != nil || p.Pack != "clinic" {
+		t.Fatalf("pack %q %v", p.Pack, err)
+	}
+}

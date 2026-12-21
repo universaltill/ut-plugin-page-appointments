@@ -11,7 +11,8 @@ import (
 const overlayRows = 8
 
 // todayDocument is the sell-screen overlay "Today": the next bookings across
-// all staff with a one-tap check-in, the number of walk-ins waiting and a
+// all staff as rows that open the visit (Start service, Add to basket:
+// tillpay.go), the number of walk-ins waiting and a
 // button to the full calendar. It is small on purpose: the overlay shares the
 // screen with the sale and never blocks it.
 func (e *env) todayDocument(lead ...Component) (*Document, error) {
@@ -25,7 +26,7 @@ func (e *env) todayDocument(lead ...Component) (*Document, error) {
 	doc.Components = append(doc.Components, lead...)
 	var up []Booking
 	for _, b := range bs {
-		if actionable(b.State) && b.State != engine.NoShow {
+		if actionable(b.State) && b.State != engine.NoShow && e.mineOK(b) {
 			up = append(up, b)
 		}
 	}
@@ -38,31 +39,35 @@ func (e *env) todayDocument(lead ...Component) (*Document, error) {
 		return nil, err
 	}
 	doc.Components = append(doc.Components, take...)
-	if len(up) == 0 {
+	done := 0
+	for _, b := range bs {
+		if b.State == engine.Completed && e.mineOK(b) {
+			done++
+		}
+	}
+	switch {
+	case len(up) == 0 && done > 0:
+		// every visit of the day is done: say so, not "Nothing booked"
+		// (tester round 3)
+		doc.Components = append(doc.Components, emptyState(Key("appt.cal.today_all_done"), Lit(e.t.n("appt.cal.today_done_count.", done))))
+	case len(up) == 0:
 		doc.Components = append(doc.Components, emptyState(Key("appt.cal.today_empty"), Key("appt.cal.today_empty_body")))
-	} else {
+	default:
 		shown := up
 		if len(shown) > overlayRows {
 			shown = shown[:overlayRows]
 		}
-		rows := make([][]any, len(shown))
-		for i, b := range shown {
-			rows[i] = []any{e.hm(b.Start), e.clientName(b), e.staffName(b.ResourceID), e.t.s("appt.cal.state." + string(b.State))}
-		}
-		doc.Components = append(doc.Components, table(
-			[]Component{Key("appt.cal.col_time"), Key("appt.cal.col_client"), Key("appt.cal.staff"), Key("appt.cal.col_status")},
-			[]string{"text", "text", "text", "text"}, rows))
+		// One tappable row per visit (owner 2026-12-16): what it is booked
+		// for, not a wide table; the tap opens the visit (tillpay.go).
 		for _, b := range shown {
-			if tk := token(b.ID); tk != "" && (b.State == engine.Booked || b.State == engine.Confirmed) {
-				doc.Components = append(doc.Components, button("ci_"+tk, e.t.lit("appt.cal.ci_button", e.hm(b.Start), e.clientName(b)), "primary"))
-			}
+			doc.Components = append(doc.Components, e.visitRow(b))
 		}
 		if len(up) > len(shown) {
 			doc.Components = append(doc.Components, para(e.t.lit("appt.cal.today_more", len(up)-len(shown))))
 		}
 	}
-	if len(q) > 0 {
-		doc.Components = append(doc.Components, para(e.t.lit("appt.cal.today_waiting", len(q))))
+	if len(q) > 0 && !e.mineOnly { // the shop's queue is not on a linked sign-in's calendar
+		doc.Components = append(doc.Components, para(Lit(e.t.n("appt.cal.today_waiting.", len(q)))))
 	}
 	doc.Components = append(doc.Components, button("opencal", Key("appt.cal.open_calendar"), "secondary"))
 	return doc, nil
@@ -101,9 +106,11 @@ func (e *env) takeToTill(up []Booking) ([]Component, error) {
 			more++
 			continue
 		}
+		// the same name the visit's row shows (clientName: the linked
+		// customer's first name first; tester round 3)
 		heading := e.t.lit("appt.cal.till_heading_noname", e.hm(b.Start))
-		if b.FirstName != "" {
-			heading = e.t.lit("appt.cal.till_heading", e.hm(b.Start), b.FirstName)
+		if b.CustomerName != "" || b.FirstName != "" || b.CustomerRef != "" {
+			heading = e.t.lit("appt.cal.till_heading", e.hm(b.Start), e.clientName(b))
 		}
 		out = append(out, para(heading))
 		switch {
@@ -118,7 +125,7 @@ func (e *env) takeToTill(up []Booking) ([]Component, error) {
 				if name == "" {
 					name = l.SKU
 				}
-				items[i] = suggestionItem(name, e.hm(b.Start), l.SKU, l.Qty, l.Ref)
+				items[i] = suggestionItem(name, e.t.s("appt.cal.till_add", e.minutes(b.Lines[i].DurationMin)), l.SKU, l.Qty, l.Ref)
 			}
 			out = append(out, suggestions(items...))
 			buttons++
@@ -148,6 +155,9 @@ func (e *env) quickCheckIn(tk string) (*Document, error) {
 	if !ok {
 		return e.todayDocument(e.errNotice(errGone))
 	}
+	if !e.mineOK(b) {
+		return e.todayDocument(e.errNotice(errNotYours))
+	}
 	next, ev, err := engine.Transition(b.Appointment, engine.TransitionInput{
 		To: engine.CheckedIn, ActorUserID: e.op.ActorID(), Now: e.now}, e.policy, e.deps.IDs)
 	if err != nil {
@@ -156,7 +166,7 @@ func (e *env) quickCheckIn(tk string) (*Document, error) {
 		}
 		return nil, err
 	}
-	nb := Booking{Appointment: next, FirstName: b.FirstName}
+	nb := Booking{Appointment: next, FirstName: b.FirstName, CustomerRef: b.CustomerRef, CustomerName: b.CustomerName}
 	if err := e.deps.Store.Commit(Change{Update: &nb, From: b.State, Events: []engine.Event{ev}}); err != nil {
 		if errors.Is(err, ErrGone) { // moved by another event since it was read
 			return e.todayDocument(e.errNotice(errGone))

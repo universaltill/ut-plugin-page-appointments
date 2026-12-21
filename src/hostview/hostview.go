@@ -252,3 +252,77 @@ func ShopCurrency() (string, error) {
 	}
 	return rows[0].Code, nil
 }
+
+// ShopName returns the shop's name (shop.context.v2 store_name; "" when the
+// shop has none). The queue board shows it as its title (ut-docs#8344).
+func ShopName() (string, error) {
+	raw, err := Query("shop.context.v2", nil)
+	if err != nil {
+		return "", fmt.Errorf("hostview: shop.context.v2: %w", err)
+	}
+	var rows []struct {
+		Name string `json:"store_name"`
+	}
+	if err := json.Unmarshal(raw, &rows); err != nil || len(rows) != 1 {
+		return "", fmt.Errorf("hostview: shop.context.v2: unexpected answer %q", raw)
+	}
+	return rows[0].Name, nil
+}
+
+// Users lists the till's sign-ins (users.list.v1, view:users): id, display
+// name and active only; core never sends a username, role or PIN. The
+// calendar's link page offers them to a manager (booking calendar
+// 2026-12-17). A denied view is an error: the page then says so.
+func Users() ([]calendar.TillUser, error) {
+	raw, err := Query("users.list.v1", nil)
+	if err != nil {
+		return nil, fmt.Errorf("hostview: users.list.v1: %w", err)
+	}
+	var rows []struct {
+		ID     string `json:"id"`
+		Name   string `json:"display_name"`
+		Active bool   `json:"active"`
+	}
+	if err := json.Unmarshal(raw, &rows); err != nil {
+		return nil, fmt.Errorf("hostview: users.list.v1: decode: %w", err)
+	}
+	out := make([]calendar.TillUser, 0, len(rows))
+	for _, r := range rows {
+		if r.ID != "" {
+			out = append(out, calendar.TillUser{ID: r.ID, Name: r.Name, Active: r.Active})
+		}
+	}
+	return out, nil
+}
+
+// CustomerNamesCall is the customers_names host call (customers:pick);
+// tests replace it.
+var CustomerNamesCall = plugin.CustomerNames
+
+// CustomerNames returns the first name of each live customer id among ids
+// (owner 2026-12-16): core's first name only, never contact details or
+// notes. An erased or unknown id is left out; the booking shows as
+// anonymous. Ids are asked for in batches of the host's limit.
+func CustomerNames(ids []string) (map[string]string, error) {
+	out := make(map[string]string, len(ids))
+	if len(ids) == 0 {
+		// a probe: is customers:pick granted? (ErrDenied when not)
+		if _, err := CustomerNamesCall(nil); err != nil {
+			return nil, fmt.Errorf("hostview: customers_names: %w", err)
+		}
+		return out, nil
+	}
+	for start := 0; start < len(ids); start += plugin.CustomerNamesMax {
+		end := min(start+plugin.CustomerNamesMax, len(ids))
+		rows, err := CustomerNamesCall(ids[start:end])
+		if err != nil {
+			return nil, fmt.Errorf("hostview: customers_names: %w", err)
+		}
+		for _, r := range rows {
+			if r.State == "active" && r.FirstName != "" {
+				out[r.ID] = r.FirstName
+			}
+		}
+	}
+	return out, nil
+}

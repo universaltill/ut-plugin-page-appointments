@@ -37,18 +37,26 @@ func (c *Checkout) ctx() context.Context {
 	return c.Ctx
 }
 
-// Appointment returns the current row; a superseded row is not found, so a
-// line ref that names an old row of a moved booking completes nothing.
+// Appointment returns the live row of id's chain: a line ref names the row
+// that was current at Add to basket, and a checked-in visit can be moved or
+// resized after that (a new row each time), so the paid sale completes the
+// visit as it is now (final review 2026-12-21 S5). The completion is still
+// guarded on the live row's state in Commit.
 func (c *Checkout) Appointment(id string) (engine.Appointment, bool, error) {
-	b, err := c.Repo.Get(c.ctx(), id)
+	if _, err := c.Repo.Get(c.ctx(), id); errors.Is(err, store.ErrNotFound) {
+		return engine.Appointment{}, false, nil
+	} else if err != nil {
+		return engine.Appointment{}, false, err
+	}
+	head, err := c.Repo.HeadOf(c.ctx(), id)
+	if err != nil {
+		return engine.Appointment{}, false, err
+	}
+	b, err := c.Repo.Get(c.ctx(), head)
 	if errors.Is(err, store.ErrNotFound) {
 		return engine.Appointment{}, false, nil
 	}
 	if err != nil {
-		return engine.Appointment{}, false, err
-	}
-	cur, err := c.Repo.IsCurrent(c.ctx(), id)
-	if err != nil || !cur {
 		return engine.Appointment{}, false, err
 	}
 	return b.Appointment, true, nil
