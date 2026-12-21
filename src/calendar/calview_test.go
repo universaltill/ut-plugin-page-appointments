@@ -1,6 +1,7 @@
 package calendar
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -683,4 +684,39 @@ func fieldOptions(d *Document, name string) []string {
 		}
 	}
 	return out
+}
+
+// slowWeek fails every read longer than a day (the host deadline on a week).
+type slowWeek struct{ *prefStore }
+
+func (s slowWeek) Bookings(from, to time.Time) ([]Booking, error) {
+	if to.Sub(from) > 26*time.Hour {
+		return nil, errors.New("host deadline")
+	}
+	return s.prefStore.Bookings(from, to)
+}
+
+// Final review 2026-12-21 B1: the chosen view was saved before the page was
+// drawn, so a week that failed to draw was opened again on every later visit
+// and the toolbar that switches back never came. A choice is remembered only
+// once its page has drawn.
+func TestCalendar_AFailedDrawIsNotRemembered(t *testing.T) {
+	f := newFake(t)
+	f.add(t, "b1", "st1", engine.Booked, jan14(t, 10, 0), 30, "Zoe")
+	ps := &prefStore{fakeStore: f, prefs: map[string]string{}}
+	deps := newDeps(f)
+	deps.Store = slowWeek{ps}
+	now := jan14(t, 8, 0)
+	if _, err := deps.Handle(view(map[string]string{"view": "week"}, manager, now)); err == nil {
+		t.Fatal("the week drew although its read failed")
+	}
+	if v := ps.prefs[manager.UserID]; v != "" {
+		t.Fatalf("a week that did not draw was remembered: %q", v)
+	}
+	d := run(t, deps, view(map[string]string{}, manager, now)).Document
+	if n := len(gridOf(t, d)["columns"].([]Component)); n == 7 {
+		t.Fatal("the next open is the failing week again")
+	}
+	compOf(t, d, "toolbar")
+	has(t, d, "Zoe")
 }
