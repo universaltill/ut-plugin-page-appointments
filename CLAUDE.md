@@ -52,7 +52,9 @@ writer). Manifest contract: ut-docs `reference/plugin-manifest.md`.
   Sign-in links (migration 0007, `calendar.StaffLinker`, `src/calendar/links.go`):
   a manager links a person to a till sign-in from `users.list.v1` (view:users;
   never the `kiosk` sign-in); a linked non-manager sees only that person's
-  bookings everywhere in the calendar (`env.mineOnly`, `mineOK`).
+  bookings everywhere in the calendar (`env.mineOnly`, `mineOK`), on a
+  replica too: the snapshot carries the links and `Payload.ScopeTo` applies
+  them (no links known: a non-manager sees no booking).
 - `src/labels` — vertical label packs (ut-docs#8354): neutral nouns and states
   mapped to locale keys per pack. Vertical words live only in `locales/`;
   `labels_test.go` guards `src/engine` and `src/store`, and keeps

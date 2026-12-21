@@ -146,3 +146,29 @@ After the day-view fix (`caad3e0`): `scripts/verify.sh` OK again (engine
 (`GOFLAGS=-timeout=90m`): TestAppointmentsRealHost_7115,
 TestApptEvidence_CreateMoveCancelOverlap_7114,
 TestApptEvidence_KeysAndLongText_7114.
+
+## Final review round (2026-12-21)
+
+The final independent review is
+`unitill/temp/fable-review-1220/booking-final-plugin-my.md` (outside the
+repo, plugin part). Same rule: red test committed first, then the fix.
+
+| Finding | Red | Green | What |
+|---|---|---|---|
+| B1 host calls per screen | `ae40b86` | `0594c7d` | `Repository.Current` read each booking's lines with a host call of its own, and the week re-read each day through `loadDay`. Now one statement reads the lines of the whole range (`SQLListLinesWindow`, like the holds), the grid builds each day's free-slot data from the range it already read (`dayFrom`), and the protected times are read once. Counting DB, 3 people, 4 services, manager: day 31 -> 25, week 79 -> 25, month 36 -> 24 host calls with 2 bookings a day; with 30 a day it was 87 / 471 / 232 and is now the same 25 / 25 / 24. `TestCalendarViews_HostCallsDoNotGrowWithBookings` (src/app) pins it. |
+| B1 remembered view | `ae40b86` | `0594c7d` | The chosen view and person were saved before the page drew; now `rememberCal` saves them only after `calDocument` returned a page (`TestCalendar_AFailedDrawIsNotRemembered`). |
+| S1 kiosk `board_` actions | `37504c3` | `cacaa74` | Only `board_refresh` (with or without `k_`) is the board section, and it is answered by the board view. Any other `board_` name is a calendar action, refused to the kiosk. Before, `board_x` drew the day with first names, and so did the board's own refresh button (the kiosk's board carries no section code). |
+| S3 linked staff on a replica | `c6b203e` | `22d31f9` | The snapshot carries the sign-in links (core user id and person id only, at most 100; `null` past that or from an older main till). The replica scopes a non-manager to the linked person before drawing; with no links known a non-manager sees no booking until the main till publishes again (on its next action or tick, at most the hourly refresh). Unit cases for `ScopeTo` and the cap: `4066344` (coverage, green at once). |
+| S5 sale after a move or resize | `80701ed` | `4c9d2df` | `adapter.Checkout.Appointment` follows the supersedes chain (`Repository.HeadOf`, bounded) to the live row; the commit stays guarded on that row's state. A redelivery is still a no-op. |
+| S4 mixed 0.4.1 shop | n/a (pinning test) | `7890ff7` | No behaviour change. Pinned: New booking offers people only, a chair-only service is refused for everyone, the day has no chair column, the chair's old booking is kept. Found while pinning, open for the owner: that kept booking is not drawn on the calendar at all (`people` lists only `isWho` resources). |
+
+Not changed here: S2 (`min_pos_version` not enforced by core; see S14
+above) and the my. items (S6 to S8) are outside this repo.
+
+Gate for this round, on `4066344`: `REQUIRE_SQLITE=1 bash scripts/verify.sh`
+OK (engine 95.8%, money 100%). Real host against till origin/main, each test
+alone with `GOFLAGS=-timeout=90m`: TestAppointmentsRealHost_7115 (186 s),
+TestApptEvidence_CreateMoveCancelOverlap_7114 (256 s),
+TestApptEvidence_KeysAndLongText_7114 (99 s),
+TestApptEvidence_Migrations_7113 (1 s): all pass. Not pushed; no PR, merge
+or tag.
