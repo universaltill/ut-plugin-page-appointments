@@ -137,12 +137,21 @@ published until ADR-0221 is accepted and the owner enables publishing.
   no-show, the next snapshot, put by that same action, lists the cloud's own
   booking id in `released` (`store.ReleasedOnline`), and the cloud cancels
   its booking and offers the time on the page again. Only ids the cloud
-  itself sent are listed (32 lowercase hex), at most 500, newest visit
-  first, for visits that start between two days ago and the end of the
-  horizon; a desk booking is never listed, and a moved visit is listed only if the row
+  itself sent are listed (32 lowercase hex), at most 500, for visits that
+  start between two days ago and the end of the horizon: upcoming visits
+  first, soonest first, then past ones, most recent first, so a full list
+  never drops a time the page can still sell. The statement starts from the
+  cancelled rows of that window and walks back along a move's chain, so its
+  cost does not grow with the shop's history. A desk booking is never listed, and a moved visit is listed only if the row
   it became is cancelled. The field is absent while nothing is released.
   The list is part of the content hash, so the put is not held back as
-  unchanged. The cloud's cancel is final: when a manager corrects a no-show
+  unchanged. A cloud that does not know the field yet refuses the whole
+  snapshot (`invalid_request`) and the till never resends a refused
+  revision: the plugin reads that with `cloud_records_status`, and when the
+  last put carried the list and was refused that way it puts a plain feed
+  on the next trigger (at the latest the 15-minute tick) and holds the list
+  back for six hours before one more try (`releasedHeldBack`), so the
+  availability keeps arriving and only the cancel is late. The cloud's cancel is final: when a manager corrects a no-show
   the id leaves the list, the cloud keeps its booking cancelled, and the
   till's busy time covers the visit, so the page does not offer the time.
   The till has no delete of a visit. Because these ids link to a client in

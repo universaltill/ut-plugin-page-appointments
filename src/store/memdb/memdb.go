@@ -618,7 +618,7 @@ func (d *DB) Query(_ context.Context, q string, a ...any) ([]byte, error) {
 		}
 		rows = project(sorted(m, sortKeys("appointment_id")), "appointment_id", "confirmed_by")
 	case store.SQLListReleasedOnline:
-		from, to, limit := asInt(a[0]), asInt(a[1]), int(asInt(a[2]))
+		from, to, now, limit := asInt(a[0]), asInt(a[1]), asInt(a[2]), int(asInt(a[3]))
 		var m []rec
 		for _, o := range d.tables["online_bookings"] {
 			id := asStr(o["appointment_id"])
@@ -643,8 +643,11 @@ func (d *DB) Query(_ context.Context, q string, a ...any) ([]byte, error) {
 			}
 		}
 		sort.SliceStable(m, func(i, j int) bool {
-			if si, sj := m[i]["start_utc"].(int64), m[j]["start_utc"].(int64); si != sj {
-				return si > sj
+			si, sj := m[i]["start_utc"].(int64), m[j]["start_utc"].(int64)
+			if pi, pj := si < now, sj < now; pi != pj {
+				return pj // upcoming before past
+			} else if si != sj {
+				return (si < sj) != pi // upcoming: soonest first; past: most recent first
 			}
 			return asStr(m[i]["booking_id"]) < asStr(m[j]["booking_id"])
 		})

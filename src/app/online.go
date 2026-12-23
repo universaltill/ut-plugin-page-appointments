@@ -49,8 +49,13 @@ const (
 const (
 	noteFeedHash  = "feed_hash"
 	noteFeedPutAt = "feed_put_at"
-	notePageKey   = "online_public_key"
-	notePageURL   = "online_url"
+	// noteFeedReleased: "1" when the last queued feed carried a released
+	// list; noteReleasedHold: until when (Unix seconds) the list is held
+	// back after the cloud refused it.
+	noteFeedReleased = "feed_put_released"
+	noteReleasedHold = "feed_released_hold"
+	notePageKey      = "online_public_key"
+	notePageURL      = "online_url"
 )
 
 // feedFreshness: an unchanged feed is put again after this long, so the
@@ -63,6 +68,45 @@ const feedFreshness = 6 * time.Hour
 // list never grows with the shop's history.
 const releasedPast = 48 * time.Hour
 
+// A cloud that does not know the released list refuses the whole snapshot
+// with refusalUnknownField (its decode is strict), and core never resends a
+// refused revision. The list is then held back for releasedBackoff, so the
+// availability keeps arriving; after it one snapshot tries the list again.
+const (
+	refusalUnknownField = "invalid_request"
+	releasedBackoff     = 6 * time.Hour
+)
+
+// releasedHeldBack reports whether this feed must leave its released list
+// out: a hold is running, or the last queued feed carried a list and the
+// cloud refused it as an unknown field (the hold then starts now). The
+// upload state is read only when the last queued feed carried a list, so a
+// feed with nothing released, or one whose last put was plain, costs no
+// host call.
+func releasedHeldBack(ctx context.Context, repo *store.Repository, d Deps, now time.Time) (bool, error) {
+	v, err := repo.Note(ctx, noteReleasedHold)
+	if err != nil {
+		return false, err
+	}
+	if n, err := strconv.ParseInt(v, 10, 64); err == nil {
+		// a hold further ahead than one backoff is a clock that stepped back
+		if until := time.Unix(n, 0); now.Before(until) && !until.After(now.Add(releasedBackoff)) {
+			return true, nil
+		}
+	}
+	cr, ok := d.Cloud.(CloudRefusals)
+	if !ok {
+		return false, nil
+	}
+	if carried, err := repo.Note(ctx, noteFeedReleased); err != nil || carried != "1" {
+		return false, err
+	}
+	if cr.LastRefusal(feed.Name) != refusalUnknownField {
+		return false, nil
+	}
+	return true, repo.SaveNote(ctx, noteReleasedHold, strconv.FormatInt(now.Add(releasedBackoff).Unix(), 10))
+}
+
 // Cloud is the plugin cloud records channel (cloud_snapshot_put; permission
 // cloud:records, manifest cloud_records). A nil Cloud turns the feed off.
 type Cloud interface {
@@ -74,6 +118,27 @@ type HostCloud struct{}
 
 func (HostCloud) SnapshotPut(name string, v any) (plugin.CloudPut, error) {
 	return plugin.CloudSnapshotPut(name, v)
+}
+
+// CloudRefusals is the part of the channel that tells the upload state
+// (cloud_records_status): the code the cloud last refused the named
+// snapshot with, "" when it was not refused or the state cannot be read.
+type CloudRefusals interface {
+	LastRefusal(name string) string
+}
+
+// LastRefusal reads the snapshot's last refusal code from the host.
+func (HostCloud) LastRefusal(name string) string {
+	rows, err := plugin.CloudRecordsStatus()
+	if err != nil {
+		return ""
+	}
+	for _, s := range rows {
+		if s.Name == name {
+			return s.LastRefusal
+		}
+	}
+	return ""
 }
 
 // setting reads one of the plugin's own settings from the host ("" when it
@@ -163,7 +228,7 @@ func publishFeed(ctx context.Context, repo *store.Repository, d Deps, now time.T
 	// bookings whose visit stopped holding its time. The list is part of the
 	// content hash, so a cancel is put at once and not held back as
 	// unchanged.
-	if in.Released, err = repo.ReleasedOnline(ctx, now.Add(-releasedPast), to, feed.MaxReleased); err != nil {
+	if in.Released, err = repo.ReleasedOnline(ctx, now.Add(-releasedPast), now, to, feed.MaxReleased); err != nil {
 		return err
 	}
 	p, err := feed.Build(in)
@@ -172,6 +237,15 @@ func publishFeed(ctx context.Context, repo *store.Repository, d Deps, now time.T
 	}
 	if err != nil {
 		return err
+	}
+	if len(p.Released) > 0 {
+		held, err := releasedHeldBack(ctx, repo, d, now)
+		if err != nil {
+			return err
+		}
+		if held {
+			p.Released = nil // a plain feed: availability first, the cancel later
+		}
 	}
 	hash := feed.Hash(p)
 	last, err := repo.Note(ctx, noteFeedHash)
@@ -193,6 +267,13 @@ func publishFeed(ctx context.Context, repo *store.Repository, d Deps, now time.T
 		return err // not queued: nothing recorded, the next trigger tries again
 	}
 	if err := repo.SaveNote(ctx, noteFeedHash, hash); err != nil {
+		return err
+	}
+	carried := "0"
+	if len(p.Released) > 0 {
+		carried = "1"
+	}
+	if err := repo.SaveNote(ctx, noteFeedReleased, carried); err != nil {
 		return err
 	}
 	return repo.SaveNote(ctx, noteFeedPutAt, strconv.FormatInt(now.Unix(), 10))

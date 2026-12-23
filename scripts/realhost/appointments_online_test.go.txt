@@ -290,6 +290,28 @@ func TestAppointmentsRealHost_Online_8637(t *testing.T) {
 		t.Fatal("the feed carries the name")
 	}
 
+	// 4c. a cloud that does not know the released list refused that snapshot
+	// (400 invalid_request; core stores the code): the plugin reads it with
+	// the real cloud_records_status and the next tick queues a plain feed,
+	// so the availability keeps arriving. The list is held back for six hours.
+	if _, err := database.DB.Exec(`UPDATE plugin_cloud_snapshot SET last_refusal = 'invalid_request' WHERE plugin_id = ? AND name = 'availability'`, id); err != nil {
+		t.Fatal(err)
+	}
+	revBefore = rows[0].Rev
+	must(tick, map[string]any{})
+	rows = queued()
+	if len(rows) != 1 || rows[0].Rev <= revBefore || bytes.Contains(rows[0].Payload, []byte("released")) {
+		t.Fatalf("no plain feed after the cloud refused the released list: %+v", rows)
+	}
+	if p := read(rows[0].Payload); len(p.Busy) != 0 || len(p.Services) != 1 {
+		t.Fatalf("plain feed: %s", rows[0].Payload)
+	}
+	revBefore = rows[0].Rev
+	must(tick, map[string]any{})
+	if rows = queued(); len(rows) != 1 || rows[0].Rev != revBefore {
+		t.Fatalf("the held-back list flapped: %+v", rows)
+	}
+
 	// 5. a plan without online booking: the gate answers "not now" and the tick stays clean
 	SetCloudRecordsEnv(apptCloudEnv{plan: false})
 	act("appointments.services", "save_service", map[string]any{"sku": "cut", "duration_min": "45", "buffer_min": "5", "all_resources": true, "active": true})

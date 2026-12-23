@@ -2,8 +2,10 @@ package store_test
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/universaltill/ut-plugin-page-appointments/src/engine"
 	"github.com/universaltill/ut-plugin-page-appointments/src/store"
@@ -166,7 +168,9 @@ func TestOnline_InWindowMarksOnlyThoseRows(t *testing.T) {
 // its time on the till (ut-docs#8692): cancelled by the shop or the client,
 // or a no-show. A moved visit is followed to its live row. A desk booking,
 // a live or completed visit, a declined request and a visit outside the
-// window are never listed. Newest visit first, bounded.
+// window are never listed. Bounded: the soonest upcoming visits first (their
+// times are what the page can still sell), then the most recent past ones,
+// so a full list drops the oldest history, never a cancel that matters.
 func TestOnline_ReleasedListsOnlyOnlineVisitsThatStoppedHolding(t *testing.T) {
 	forEachBackend(t, func(t *testing.T, e *env) {
 		online := func(bookingID string, b store.Booking) {
@@ -184,7 +188,7 @@ func TestOnline_ReleasedListsOnlyOnlineVisitsThatStoppedHolding(t *testing.T) {
 		}
 		released := func() string {
 			t.Helper()
-			got, err := e.repo.ReleasedOnline(ctx, at(13, 0, 0), at(30, 0, 0), 500)
+			got, err := e.repo.ReleasedOnline(ctx, at(13, 0, 0), at(14, 9, 0), at(30, 0, 0), 500)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -217,39 +221,61 @@ func TestOnline_ReleasedListsOnlyOnlineVisitsThatStoppedHolding(t *testing.T) {
 		to(desk.ID, engine.CancelledByShop) // a desk booking: never listed
 		to(old.ID, engine.CancelledByShop)  // before the window
 		to(far.ID, engine.CancelledByShop)  // after the window
-		if got := released(); got != "c-client c-shop" {
-			t.Fatalf("released = %q, want the two cancelled online visits, newest first", got)
+		if got := released(); got != "c-shop c-client" {
+			t.Fatalf("released = %q, want the two cancelled online visits, soonest first", got)
 		}
 		// a move releases nothing: the visit holds its new time
 		next, err := e.repo.Reschedule(ctx, moved.ID, at(16, 14, 0), "r1", "u1", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := released(); got != "c-client c-shop" {
+		if got := released(); got != "c-shop c-client" {
 			t.Fatalf("after a move released = %q", got)
 		}
 		// the moved visit is then cancelled: its cloud id is listed, by the
 		// time of the row it became
 		to(next.ID, engine.CancelledByShop)
-		if got := released(); got != "c-moved c-client c-shop" {
+		if got := released(); got != "c-shop c-client c-moved" {
 			t.Fatalf("after cancelling the moved visit released = %q", got)
 		}
 		// a no-show stops holding; the manager's correction holds again
 		e.clk.t = at(14, 9, 0)
 		to(absent.ID, engine.NoShow)
-		if got := released(); got != "c-moved c-client c-shop c-absent" {
+		if got := released(); got != "c-shop c-client c-moved c-absent" {
 			t.Fatalf("after a no-show released = %q", got)
 		}
 		to(absent.ID, engine.CheckedIn)
-		if got := released(); got != "c-moved c-client c-shop" {
+		if got := released(); got != "c-shop c-client c-moved" {
 			t.Fatalf("after the no-show was corrected released = %q", got)
 		}
-		// bounded, newest visit first
-		if got, err := e.repo.ReleasedOnline(ctx, at(13, 0, 0), at(30, 0, 0), 2); err != nil || strings.Join(got, " ") != "c-moved c-client" {
-			t.Fatalf("limit 2: %v %v", got, err)
+		// past visits come after every upcoming one, the most recent first
+		recent := mustCreate(t, e, "r2", at(14, 8, 30), "Ida")
+		earlier := mustCreate(t, e, "r2", at(13, 10, 0), "Jo")
+		online("c-recent", recent)
+		online("c-earlier", earlier)
+		to(recent.ID, engine.CancelledByClient)
+		to(earlier.ID, engine.CancelledByClient)
+		if got := released(); got != "c-shop c-client c-moved c-recent c-earlier" {
+			t.Fatalf("with past visits released = %q", got)
 		}
-		if got, err := e.repo.ReleasedOnline(ctx, at(13, 0, 0), at(30, 0, 0), 0); err != nil || len(got) != 0 {
-			t.Fatalf("limit 0: %v %v", got, err)
+		// a full list keeps the soonest upcoming, then the most recent past
+		for limit, want := range map[int]string{2: "c-shop c-client", 4: "c-shop c-client c-moved c-recent", 0: ""} {
+			got, err := e.repo.ReleasedOnline(ctx, at(13, 0, 0), at(14, 9, 0), at(30, 0, 0), limit)
+			if err != nil || strings.Join(got, " ") != want {
+				t.Fatalf("limit %d: %v %v, want %q", limit, got, err, want)
+			}
+		}
+		// history outside the window is never walked into the answer: many
+		// old online bookings, live, moved and cancelled, change nothing
+		for i := 0; i < 30; i++ {
+			b := mustCreate(t, e, "r3", at(1, 9, 0).Add(time.Duration(i)*time.Hour), "Old")
+			online(fmt.Sprintf("c-hist-%02d", i), b)
+			if i%3 == 0 {
+				to(b.ID, engine.CancelledByShop)
+			}
+		}
+		if got := released(); got != "c-shop c-client c-moved c-recent c-earlier" {
+			t.Fatalf("with old history released = %q", got)
 		}
 	})
 }

@@ -23,6 +23,12 @@ import (
 // manifest declares it and online booking switched on by a manager.
 func onlineRig(t *testing.T) (*rig, *plugin.FakeHost) {
 	t.Helper()
+	return onlineRigWith(t, app.HostCloud{})
+}
+
+// onlineRigWith is onlineRig with the cloud channel a test passes.
+func onlineRigWith(t *testing.T, cloud app.Cloud) (*rig, *plugin.FakeHost) {
+	t.Helper()
 	h := plugin.NewFakeHost()
 	h.SnapshotCollections = []string{"calendar"}
 	h.CloudSnapshotMax = map[string]int{"availability": 262144}
@@ -30,7 +36,7 @@ func onlineRig(t *testing.T) (*rig, *plugin.FakeHost) {
 	plugin.UseFakeHost(t, h)
 	r := &rig{db: newRig(t).db, now: time.Date(2026, 1, 14, 9, 0, 0, 0, time.UTC)}
 	r.h = app.Handlers(app.Deps{DB: r.db, Catalogue: cat{}, Receipts: rec{}, Pub: &pub{}, Records: app.HostRecords{},
-		Cloud: app.HostCloud{}, Setting: plugin.SettingsGet,
+		Cloud: cloud, Setting: plugin.SettingsGet,
 		IDs: func() string { r.n++; return fmt.Sprintf("id-%d", r.n) }})
 	repo := store.New(r.db, nil, nil, "main")
 	ctx := context.Background()
@@ -476,9 +482,9 @@ func TestCancelOnTheTillReleasesTheOnlineBooking(t *testing.T) {
 	if h.Calls["cloud_snapshot_put"] != puts+1 {
 		t.Fatal("an unchanged tick put the feed again")
 	}
-	// the moved visit is cancelled by the client: listed too, newest first
+	// the moved visit is cancelled by the client: listed too, soonest first
 	act("do_cancelc_"+strings.ReplaceAll(moved.ID, "-", "_"), nil)
-	if p := queued(t, h); len(p.Released) != 2 || p.Released[0] != other || p.Released[1] != onlineID {
+	if p := queued(t, h); len(p.Released) != 2 || p.Released[0] != onlineID || p.Released[1] != other {
 		t.Fatalf("released = %v", p.Released)
 	}
 	// past the window (two days after the visit) the ids are dropped
@@ -515,4 +521,114 @@ func TestNoShowReleasesAndItsCorrectionWithdraws(t *testing.T) {
 	if p := queued(t, h); len(p.Released) != 0 || len(p.Busy) != 1 {
 		t.Fatalf("corrected no-show: released = %v busy = %+v", p.Released, p.Busy)
 	}
+}
+
+// refusingCloud is the host's cloud channel with the upload state a test
+// sets: the code the cloud last refused the snapshot with (the SDK's fake
+// host has no refusals).
+type refusingCloud struct {
+	app.HostCloud
+	refusal string
+	asked   int
+}
+
+func (c *refusingCloud) LastRefusal(string) string { c.asked++; return c.refusal }
+
+// A cloud that does not know the released list yet refuses every snapshot
+// that carries it (400 invalid_request), and the till never resends a
+// refused revision: without care the page would get no availability at all
+// while a cancelled visit is in the window, and after 72 hours take no
+// bookings. So when the last snapshot carried the list and was refused that
+// way, the feed is put again WITHOUT it, at once, and the list is held back
+// for six hours before one more try. Availability stays fresh; the cancel is
+// simply late.
+func TestRefusedReleasedListFallsBackToAPlainFeed(t *testing.T) {
+	cloud := &refusingCloud{}
+	r, h := onlineRigWith(t, cloud)
+	mgr := map[string]any{"user_id": "u1", "role": "manager"}
+	tick := func(after time.Duration) feed.Projection {
+		t.Helper()
+		r.now = r.now.Add(after)
+		r.send(t, app.TickEvent, map[string]any{})
+		return queued(t, h)
+	}
+	puts := func() int { return h.Calls["cloud_snapshot_put"] }
+	if out := r.send(t, app.BookingCreatedEvent, bookingEvent(onlineID, 10, 0)); out != `{"result":"accepted"}` {
+		t.Fatalf("reply %s", out)
+	}
+	if cloud.asked != 0 {
+		t.Fatal("the upload state was read with nothing released")
+	}
+	// another code is not this problem: nothing is held back
+	r.send(t, "ui.action.ask", map[string]any{"view": "appointments.day", "action": "do_cancels_" + onlineID, "locale": "en", "operator": mgr})
+	if p := queued(t, h); len(p.Released) != 1 {
+		t.Fatalf("released = %v", p.Released)
+	}
+	cloud.refusal = "rate_limited"
+	n := puts()
+	if p := tick(15 * time.Minute); len(p.Released) != 1 || puts() != n {
+		t.Fatalf("another refusal code changed the feed: released %v, %d puts", p.Released, puts()-n)
+	}
+	// the cloud refused the list: the very next trigger puts a plain feed
+	cloud.refusal = "invalid_request"
+	p := tick(15 * time.Minute)
+	if puts() != n+1 || p.Released != nil || strings.Contains(string(h.CloudQueue["availability"]), "released") {
+		t.Fatalf("no plain feed after the refusal: %d puts, %s", puts()-n, h.CloudQueue["availability"])
+	}
+	if len(p.Busy) != 0 || !p.AsOf.Equal(r.now) {
+		t.Fatalf("the plain feed is not the current availability: %+v", p)
+	}
+	// the plain feed was accepted; the list stays held back, nothing flaps
+	cloud.refusal = ""
+	n = puts()
+	for i := 0; i < 5; i++ { // five more hours
+		if p := tick(time.Hour); p.Released != nil || puts() != n {
+			t.Fatalf("tick %d: released %v, %d puts", i, p.Released, puts()-n)
+		}
+	}
+	// a desk change in between is put, still plain
+	if out := r.send(t, app.BookingCreatedEvent, bookingEvent("aaaa0a1b3c4d5e6f708192a3b4c5d6e7", 11, 0,
+		func(m map[string]any) { m["expires_at"] = "2026-01-14T23:00:00Z" })); out != `{"result":"accepted"}` {
+		t.Fatalf("reply %s", out)
+	}
+	if p := queued(t, h); puts() != n+1 || p.Released != nil || len(p.Busy) != 1 {
+		t.Fatalf("change while held back: %d puts, %+v", puts()-n, p)
+	}
+	// six hours after the refusal: one more try with the list
+	n = puts()
+	if p := tick(time.Hour); puts() != n+1 || len(p.Released) != 1 || p.Released[0] != onlineID {
+		t.Fatalf("no retry after the hold: %d puts, released %v", puts()-n, p.Released)
+	}
+	// still refused: plain again, held back again
+	cloud.refusal = "invalid_request"
+	if p := tick(15 * time.Minute); puts() != n+2 || p.Released != nil {
+		t.Fatalf("second refusal: %d puts, released %v", puts()-n, p.Released)
+	}
+	cloud.refusal = ""
+	if p := tick(15 * time.Minute); puts() != n+2 || p.Released != nil {
+		t.Fatalf("flapped after the second refusal: %d puts, released %v", puts()-n, p.Released)
+	}
+	// the cloud now knows the field: the retry after the hold is accepted
+	// and the list stays
+	if p := tick(6 * time.Hour); len(p.Released) != 1 {
+		t.Fatalf("retry: released %v", p.Released)
+	}
+	n = puts()
+	if p := tick(15 * time.Minute); len(p.Released) != 1 || puts() != n {
+		t.Fatalf("an accepted list was withdrawn: released %v, %d puts", p.Released, puts()-n)
+	}
+}
+
+// The real host channel answers the upload state through
+// cloud_records_status; a feed with nothing released never asks.
+func TestHostCloudReadsTheRefusalFromTheHost(t *testing.T) {
+	r, h := onlineRig(t)
+	r.send(t, app.TickEvent, map[string]any{})
+	if h.Calls["cloud_records_status"] != 0 {
+		t.Fatal("the upload state was read with nothing released")
+	}
+	if got := (app.HostCloud{}).LastRefusal(feed.Name); got != "" || h.Calls["cloud_records_status"] != 1 {
+		t.Fatalf("refusal %q after %d status calls", got, h.Calls["cloud_records_status"])
+	}
+	var _ app.CloudRefusals = app.HostCloud{}
 }
