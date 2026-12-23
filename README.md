@@ -125,13 +125,16 @@ published until ADR-0221 is accepted and the owner enables publishing.
   no name of a person who booked, no id of the till's own, no reason for
   time off. It is put after every change and on the 15-minute tick, only
   when its content changed or six hours passed.
-  Switching it off puts no more snapshots and tells the cloud nothing: the
-  page goes on offering times until the cloud's copy is 72 hours old, a
-  booking made in that time is still applied and answered here, a cancel
-  made while it is off reaches the cloud only once it is on again, and the
-  cloud deletes its copy after 90 days without a report. "Paused" stops the page while the switch
-  stays on. The setting's help says so (legal review 2026-12-23, record
-  `docs/code-reviews/2026-12-23-online-booking-0.6.0.md`).
+  Switching it off puts no more snapshots, and core then asks the cloud to
+  delete the stored one (ADR-0270 section 5; contract B2): while the main
+  till is online the page closes and the cloud's copy is emptied at once.
+  An offline till sends the delete when it is online again; until then the
+  older limits hold (the page closes when the copy is 72 hours old, the row
+  goes after 90 days). Bookings already made are not deleted; one made
+  before the page closed is still applied and answered here; a cancel made
+  while it is off reaches the cloud only once it is on again. The page link
+  survives an off/on cycle. The setting's help says so (legal review
+  2026-12-23, record `docs/code-reviews/2026-12-23-online-booking-0.6.0.md`).
   Cancel from the till (ut-docs#8692): when staff cancel a visit that was
   booked online (cancelled by the shop or by the client) or mark it a
   no-show, the next snapshot, put by that same action, lists the cloud's own
