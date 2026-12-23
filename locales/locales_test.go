@@ -87,3 +87,44 @@ func TestOnlineModeHelpSaysConfirmedAutomatically_8637(t *testing.T) {
 		}
 	}
 }
+
+// ADR-0270 gate G2 (legal review 2026-12-23, ut-docs#8692): the switch's help
+// is where a manager learns what leaves the till. It names who receives it,
+// the booking reference sent when an online booking is cancelled or marked a
+// no-show (the manifest's client_ref), what is never sent, and what Off
+// really does: the page can go on for up to 3 days, and Paused stops it.
+func TestOnlineEnabledHelpSaysWhatIsSent_G2(t *testing.T) {
+	got := Lookup("en", "appointments.setting.online_enabled.help")
+	for _, want := range []string{
+		"Universal Till's cloud service, which runs your booking page",
+		"working hours and when they are busy or off (no reason is sent)",
+		"cancelled or marked a no-show on this till",
+		"that booking's reference",
+		"never sends the name, phone number or email",
+		"up to 3 days",
+		"Paused",
+		"deleted after 90 days",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("online enabled help lacks %q: %s", want, got)
+		}
+	}
+	// No claim the product does not keep, and none ADR-0270 G2 forbids.
+	for _, not := range []string{"Off: nothing is sent and the page takes no bookings", "no personal data", "sealed", "secure", "private", "compliant", "anonymous"} {
+		if strings.Contains(strings.ToLower(got), strings.ToLower(not)) {
+			t.Errorf("online enabled help must not say %q: %s", not, got)
+		}
+	}
+}
+
+// Legal review 2026-12-23 (ut-docs#8692): cancelling an online booking on the
+// till frees the time on the page, and nobody tells the person who booked.
+// The help says so, so the shop knows it has to.
+func TestOnlineModeHelpSaysCancelSendsNoMessage_8692(t *testing.T) {
+	got := Lookup("en", "appointments.setting.online_mode.help")
+	for _, want := range []string{"frees the time on your booking page", "no message is sent to the person who booked"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("online mode help lacks %q: %s", want, got)
+		}
+	}
+}
