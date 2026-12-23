@@ -78,7 +78,7 @@ writer). Manifest contract: ut-docs `reference/plugin-manifest.md`.
 - `src/hostdb` (db_exec/db_query), `src/hostview` (view_query) — the only
   code that calls host functions, through the Go guest SDK. `src/app` routes
   events (`ui.view.ask`, `ui.action.ask`, `sale.completed`, the schedule
-  tick); it has no build
+  tick, the two online booking events); it has no build
   tag, so the whole plugin runs natively in tests on the SDK's fake host.
 - Checkout handoff (ut-docs#7115): the overlay view `appointments.till`
   (`src/calendar/overlay.go`, the only place that draws core `suggestions`;
@@ -112,13 +112,35 @@ writer). Manifest contract: ut-docs `reference/plugin-manifest.md`.
   through `customers_names`). `customer.erased` blanks the first name on
   every row of each linked booking's chain and on that customer's
   waiting-list rows, then drops the links (`store.ForgetCustomer`).
-  Online booking is not wired: its settings (online lead, horizon,
-  auto-confirm, new persons, a type's "Bookable online") are kept in the
-  store but not shown or read from a post. `min_pos_version` is 0.43.0, the
-  first till with `time_grid`, `month_grid`, `resize_action` and
-  `customers_names` (`validate.sh` checks it; core does not enforce it at
-  install today). The shop zone stays a setting (default Europe/London):
-  `shop.context.v2` carries no time zone.
+  The shop zone stays a setting (default Europe/London): `shop.context.v2`
+  carries no time zone.
+- Online booking (0.6.0, ut-docs#8637; ADR-0267, ADR-0270; the wire shapes
+  are the shared contract of 2026-12-23, mirrored by ut-cloud
+  `internal/bookinghost.Projection`, which decodes strictly: never add a
+  field to the feed before the cloud knows it). `src/feed` is the pure
+  builder of feed P (snapshot `availability`, 256 KiB, staff data only: no
+  booking id, no name, no reason). `src/app/online.go` wires it:
+  `publishFeed` after every action and on the tick, put only when the
+  content hash changed or after six hours (hash and time are notes in the
+  settings table, `store.Note`), nothing while the manifest setting
+  `online_booking_enabled` is off (read with `settings_get`; core's gate
+  reads the same key). `src/online` applies `<id>.booking.created`: the
+  appointment id is the cloud's booking id, written by `Repository.Create`
+  like a desk booking with `source = own` (a source other than `own` is
+  treated as provider-mastered in about 15 places: do not write `online`
+  there before all of them are changed); the origin, the cloud sequence
+  and the first reply are in `online_bookings` (migration 0009), read
+  before anything else, so a replay answers the same. A `requested`
+  booking is refused by `engine.VisitAt` plus the locked protected times; a
+  `confirmed` one is never refused (override event, actor
+  `online.ForcedActor`). `<id>.online.page` stores the page link (https
+  only). Lead time and horizon are on the Settings page; auto-confirm, "new
+  persons online" and a type's "Bookable online" are still stored but not
+  shown or read. `min_pos_version` is 0.44.7, the first till after v0.44.6
+  (which cannot upload the feed or deliver the event); `validate.sh` checks
+  it and the exact `cloud_records` block, and core does not enforce it at
+  install today. A wider `cloud_records` declaration (a new item, a new
+  `personal` value) needs its own review record first (ADR-0270 section 3).
 - `src/main.go` — WASI command (`//go:build wasip1`); only plugs the real host
   functions into `app`. Imports `time/tzdata` (a wasip1 guest has no zoneinfo).
 

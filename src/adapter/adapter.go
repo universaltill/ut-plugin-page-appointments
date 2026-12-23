@@ -180,6 +180,13 @@ func (s *Store) Booking(id string) (calendar.Booking, bool, error) {
 	if err := s.withCustomers(one); err != nil {
 		return calendar.Booking{}, false, err
 	}
+	// Booked on the public page? A move keeps the first row's id in its
+	// chain; only the row the cloud's booking became is marked.
+	if o, found, err := s.Repo.OnlineOf(s.ctx(), id); err != nil {
+		return calendar.Booking{}, false, err
+	} else if found {
+		one[0].Online = o.ConfirmedBy
+	}
 	return one[0], true, nil
 }
 

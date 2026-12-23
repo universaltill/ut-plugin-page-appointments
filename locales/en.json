@@ -614,5 +614,6 @@
   "appointments.setting.online_mode.help": "Ask this till first: a time is booked only if it is still free here. Confirm at once: the person is told it is booked straight away, which can rarely double-book when this till is offline. Paused: the page takes no bookings.",
   "appointments.setting.online_mode.opt.request": "Ask this till first",
   "appointments.setting.online_mode.opt.instant": "Confirm at once",
-  "appointments.setting.online_mode.opt.pause": "Paused"
+  "appointments.setting.online_mode.opt.pause": "Paused",
+  "appt.cal.booked_online": "Booked online on your booking page."
 }

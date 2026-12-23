@@ -112,13 +112,37 @@ published until ADR-0221 is accepted and the owner enables publishing.
   Seating a walk-in into a kept (protected) time asks for a recorded reason,
   as a booking does. Migration 0006 refuses the place-only service shape in
   the database too (rows stored before it are left as they are and flagged).
-- Online booking readiness: `engine.PublicAvailability` builds the read-only
-  free/busy snapshot the cloud booking host will need (free starts per
-  service and day for the online channel, merged busy time per resource, no
-  names, no ids, no reasons; deterministic JSON). Shared vectors:
-  `src/engine/testdata/public_availability_v1.json`. Nothing sends it yet.
+- Online booking (0.6.0, ut-docs#8637, ADR-0267, ADR-0270; main till only,
+  needs a till after v0.44.6). Off by default: a manager turns on "Take
+  bookings online" in this plugin's settings on the till (the manifest
+  setting `online_booking_enabled`; core's upload gate reads the same
+  switch, with the plan). While it is on, the plugin hands core one
+  snapshot, `availability` (`src/feed`, `cloud_snapshot_put`; the plugin has
+  no network): the people who serve (id, calendar name, kind), their weekly
+  hours, the services (name, price, lengths, who does them), the online
+  policy and every interval a person cannot be booked (bookings with their
+  buffers, time off, locked protected times, a rota's off weeks). It carries
+  no name of a person who booked, no booking id, no reason for time off. It
+  is put after every change and on the 15-minute tick, only when its content
+  changed or six hours passed. A booking made on the public page arrives as
+  the event `<plugin id>.booking.created` (`src/online`): a request is
+  booked only when the time is still free by the till's own rules, else
+  answered `declined` (`slot_taken`, `unknown_service`, `expired`); a
+  booking the cloud already confirmed (mode "Confirm at once") is always
+  stored, and flagged with the bookings it overlaps. The visit is written
+  like a desk booking (same tables, moves, sale handoff, replicas); its
+  origin is kept in `online_bookings` (migration 0009), keyed by the cloud's
+  booking id, so a redelivered event gets the same answer and writes
+  nothing. Only a first name reaches the till, never a phone or an email.
+  The booking's panel says "Booked online". The event
+  `<plugin id>.online.page` brings the shop's page link, shown as text on
+  the Settings page with the lead time and horizon fields. Not built yet:
+  client cancel and reschedule, deposits, a notice to staff for a double
+  booking, the held appointment rows (feed H).
+- `engine.PublicAvailability` (free starts per service and day, vectors in
+  `src/engine/testdata/public_availability_v1.json`) is kept for the shared
+  engine module of ADR-0267 section 2; the feed above does not use it.
 - `src/contract`: the appointment-v2 wire shapes, v1/v2 negotiation and
   downgrade, neutral kinds, extension fields (health-level fields refused).
 - Not yet: provider calendars, deposits, reminders, phone requests from a
-  replica (#7121), `min_pos_version` (set at release to the first stable till
-  with ut-docs#7206 and universal-till#2811).
+  replica (#7121).

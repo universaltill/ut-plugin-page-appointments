@@ -334,3 +334,27 @@ func TestOnlineNamesMatchTheManifest(t *testing.T) {
 		t.Fatal("event names differ from the contract")
 	}
 }
+
+// Staff can see where a booking came from: its panel says it was booked
+// online; a desk booking's panel does not.
+func TestOnlineBookingIsMarkedOnItsPanel(t *testing.T) {
+	r, _ := onlineRig(t)
+	r.send(t, app.BookingCreatedEvent, bookingEvent(onlineID, 10, 0))
+	open := func(id string) string {
+		return r.send(t, "ui.action.ask", map[string]any{"view": "appointments.day", "action": "open_" + strings.ReplaceAll(id, "-", "_"), "locale": "en",
+			"operator": map[string]any{"user_id": "u1", "role": "manager"}})
+	}
+	if page := open(onlineID); !strings.Contains(page, "Alex") || !strings.Contains(page, "appt.cal.booked_online") {
+		t.Fatalf("the panel does not say it was booked online: %s", page)
+	}
+	repo := store.New(r.db, fixedNow{r.now}, func() string { return "desk-1" }, "main")
+	desk, err := repo.Create(context.Background(), store.NewBooking{FirstName: "Sam", ActorUserID: "u1", Appointment: engine.Appointment{ResourceID: "st1",
+		Start: time.Date(2026, 1, 15, 14, 0, 0, 0, time.UTC), End: time.Date(2026, 1, 15, 14, 30, 0, 0, time.UTC),
+		Lines: []engine.Line{{SKU: "cut", Name: "Cut", Qty: 1, DurationMin: 30}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page := open(desk.ID); !strings.Contains(page, "Sam") || strings.Contains(page, "appt.cal.booked_online") {
+		t.Fatalf("a desk booking is marked online: %s", page)
+	}
+}

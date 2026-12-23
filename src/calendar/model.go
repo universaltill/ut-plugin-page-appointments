@@ -21,6 +21,10 @@ type Booking struct {
 	// A linked booking keeps no FirstName of its own.
 	CustomerRef  string
 	CustomerName string
+	// Online is who confirmed a booking made on the shop's public page
+	// (ut-docs#8637): "main_till" or "cloud"; "" for a booking made here.
+	// Only the one-booking read fills it (the panel says so).
+	Online string
 }
 
 // Staff is a bookable resource with its display name. A provider-mastered
