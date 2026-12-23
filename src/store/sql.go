@@ -184,4 +184,12 @@ const (
 	// The CHECK refuses health / special data a second time.
 	SQLUpsertField = `INSERT INTO extension_fields (key, entity, type, label_key, sensitivity, choices, declared_by) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT(key) DO UPDATE SET entity = ?2, type = ?3, label_key = ?4, sensitivity = ?5, choices = ?6, declared_by = ?7`
 	SQLListFields  = `SELECT key, entity, type, label_key, sensitivity, choices, declared_by FROM extension_fields ORDER BY key`
+
+	// Online bookings (migration 0009): the first answer to a cloud booking
+	// id is kept (INSERT OR IGNORE) and read back for a replayed event.
+	SQLInsertOnlineBooking = `INSERT OR IGNORE INTO online_bookings (booking_id, appointment_id, cloud_seq, status, confirmed_by, reply, received_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)`
+	SQLGetOnlineBooking    = `SELECT booking_id, appointment_id, cloud_seq, status, confirmed_by, reply, received_at FROM online_bookings WHERE booking_id = ?1`
+	// SQLOnlineOfAppointment finds the online booking an appointment came
+	// from (the calendar marks it as booked online).
+	SQLOnlineOfAppointment = `SELECT booking_id, appointment_id, cloud_seq, status, confirmed_by, reply, received_at FROM online_bookings WHERE appointment_id = ?1 LIMIT 1`
 )

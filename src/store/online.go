@@ -1,0 +1,110 @@
+package store
+
+import (
+	"context"
+	"time"
+)
+
+// OnlineBooking is one booking id the cloud sent and the answer the till
+// gave the first time (ut-docs#8637, migration 0009). AppointmentID is the
+// appointment it became, "" when the request was declined. It holds no name
+// and no contact.
+type OnlineBooking struct {
+	BookingID     string
+	AppointmentID string
+	CloudSeq      int64
+	// Status is what the cloud sent: requested (the till decides) or
+	// confirmed (the cloud told the client so; never refused).
+	Status string
+	// ConfirmedBy is who confirmed an accepted booking: main_till or cloud;
+	// "" for a declined request.
+	ConfirmedBy string
+	// Reply is the JSON answer, sent again unchanged for a replayed event.
+	Reply string
+	At    time.Time
+}
+
+// Online booking statuses and confirmers (ADR-0267 section 6).
+const (
+	OnlineRequested   = "requested"
+	OnlineConfirmed   = "confirmed"
+	ConfirmedByTill   = "main_till"
+	ConfirmedByCloud  = "cloud"
+	maxOnlineReplyLen = 300
+)
+
+func toOnline(w row) OnlineBooking {
+	return OnlineBooking{BookingID: w.str("booking_id"), AppointmentID: w.str("appointment_id"), CloudSeq: w.i64("cloud_seq"),
+		Status: w.str("status"), ConfirmedBy: w.str("confirmed_by"), Reply: w.str("reply"),
+		At: time.Unix(w.i64("received_at"), 0).UTC()}
+}
+
+// OnlineBooking reads the stored answer for a cloud booking id.
+func (r *Repository) OnlineBooking(ctx context.Context, bookingID string) (OnlineBooking, bool, error) {
+	rows, err := query(ctx, r.db, SQLGetOnlineBooking, bookingID)
+	if err != nil || len(rows) == 0 {
+		return OnlineBooking{}, false, err
+	}
+	return toOnline(rows[0]), true, nil
+}
+
+// OnlineOf reads the online booking an appointment came from, if any.
+func (r *Repository) OnlineOf(ctx context.Context, appointmentID string) (OnlineBooking, bool, error) {
+	if appointmentID == "" {
+		return OnlineBooking{}, false, nil
+	}
+	rows, err := query(ctx, r.db, SQLOnlineOfAppointment, appointmentID)
+	if err != nil || len(rows) == 0 {
+		return OnlineBooking{}, false, err
+	}
+	return toOnline(rows[0]), true, nil
+}
+
+// SaveOnlineBooking keeps the first answer for a booking id; a second call
+// for the same id changes nothing (the first reply is the reply).
+func (r *Repository) SaveOnlineBooking(ctx context.Context, o OnlineBooking) error {
+	switch {
+	case o.BookingID == "" || len(o.BookingID) > 64 || len(o.AppointmentID) > 128:
+		return ErrInvalidInput
+	case o.Status != OnlineRequested && o.Status != OnlineConfirmed:
+		return ErrInvalidInput
+	case o.ConfirmedBy != "" && o.ConfirmedBy != ConfirmedByTill && o.ConfirmedBy != ConfirmedByCloud:
+		return ErrInvalidInput
+	case len(o.Reply) < 2 || len(o.Reply) > maxOnlineReplyLen:
+		return ErrInvalidInput
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	_, err := r.db.Exec(ctx, SQLInsertOnlineBooking, o.BookingID, o.AppointmentID, o.CloudSeq, o.Status, o.ConfirmedBy, o.Reply, o.At.Unix())
+	return err
+}
+
+// notePrefix keys the small values the plugin keeps beside its settings
+// (the last feed hash and time, the public page link). They are not shop
+// settings: SaveSettings never writes them and Settings never reads them.
+const notePrefix = "note:"
+
+// Note reads a note ("" when unset).
+func (r *Repository) Note(ctx context.Context, key string) (string, error) {
+	rows, err := query(ctx, r.db, SQLListSettings)
+	if err != nil {
+		return "", err
+	}
+	for _, w := range rows {
+		if w.str("key") == notePrefix+key {
+			return w.str("value"), nil
+		}
+	}
+	return "", nil
+}
+
+// SaveNote stores a note (key at most 64 bytes, value at most 512).
+func (r *Repository) SaveNote(ctx context.Context, key, value string) error {
+	if key == "" || len(key) > 64 || len(value) > 512 {
+		return ErrInvalidInput
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	_, err := r.db.Exec(ctx, SQLUpsertSetting, notePrefix+key, value)
+	return err
+}

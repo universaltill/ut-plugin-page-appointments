@@ -325,6 +325,12 @@ func (d *DB) Exec(_ context.Context, q string, a ...any) (int64, error) {
 		return d.del("staff_links", func(o rec) bool { return o["resource_id"] == a[0] }), nil
 	case store.SQLPurgeCalls:
 		return d.del("queue_calls", func(o rec) bool { return o["at_utc"].(int64) < asInt(a[0]) }), nil
+	case store.SQLInsertOnlineBooking: // INSERT OR IGNORE
+		if d.find("online_bookings", func(o rec) bool { return o["booking_id"] == a[0] }) >= 0 {
+			return 0, nil
+		}
+		return 1, d.insert("online_bookings", rec{"booking_id": asStr(a[0]), "appointment_id": asStr(a[1]), "cloud_seq": asInt(a[2]),
+			"status": asStr(a[3]), "confirmed_by": asStr(a[4]), "reply": asStr(a[5]), "received_at": asInt(a[6])}, "booking_id")
 	case store.SQLInsertOutbox:
 		if d.find("completion_outbox", func(o rec) bool { return o["appointment_id"] == a[0] }) >= 0 {
 			return 0, nil
@@ -599,6 +605,17 @@ func (d *DB) Query(_ context.Context, q string, a ...any) ([]byte, error) {
 			}
 		}
 		rows = project(sorted(m, sortKeys("appointment_id")), "appointment_id", "customer_ref", "source")
+	case store.SQLGetOnlineBooking, store.SQLOnlineOfAppointment:
+		col := "booking_id"
+		if q == store.SQLOnlineOfAppointment {
+			col = "appointment_id"
+		}
+		for _, r := range d.tables["online_bookings"] {
+			if r[col] == a[0] {
+				rows = project([]rec{r}, "booking_id", "appointment_id", "cloud_seq", "status", "confirmed_by", "reply", "received_at")
+				break
+			}
+		}
 	case store.SQLListStaffLinks:
 		rows = project(sorted(d.tables["staff_links"], sortKeys("resource_id")), "resource_id", "user_id", "linked_by", "linked_at")
 	case store.SQLListCalls:
