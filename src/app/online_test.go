@@ -358,3 +358,28 @@ func TestOnlineBookingIsMarkedOnItsPanel(t *testing.T) {
 		t.Fatalf("a desk booking is marked online: %s", page)
 	}
 }
+
+// The panel beside the calendar (a tapped block) takes the booking from the
+// day's list, not the single lookup: it says "booked online" too, and a desk
+// booking's panel on the same day does not (debug till 2026-12-23).
+func TestOnlineBookingIsMarkedOnTheCalendarPanel(t *testing.T) {
+	r, _ := onlineRig(t)
+	r.send(t, app.BookingCreatedEvent, bookingEvent(onlineID, 10, 0))
+	repo := store.New(r.db, fixedNow{r.now}, func() string { return "desk-1" }, "main")
+	desk, err := repo.Create(context.Background(), store.NewBooking{FirstName: "Sam", ActorUserID: "u1", Appointment: engine.Appointment{ResourceID: "st1",
+		Start: time.Date(2026, 1, 15, 14, 0, 0, 0, time.UTC), End: time.Date(2026, 1, 15, 14, 30, 0, 0, time.UTC),
+		Lines: []engine.Line{{SKU: "cut", Name: "Cut", Qty: 1, DurationMin: 30}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tap := func(id string) string {
+		return r.send(t, "ui.action.ask", map[string]any{"view": "appointments.day", "action": "calopen_d_20260115_all", "row": "b" + id, "locale": "en",
+			"operator": map[string]any{"user_id": "u1", "role": "manager"}})
+	}
+	if page := tap(onlineID); !strings.Contains(page, `"side_panel":true`) || !strings.Contains(page, "appt.cal.booked_online") {
+		t.Fatalf("the calendar panel does not say it was booked online: %s", page)
+	}
+	if page := tap(desk.ID); !strings.Contains(page, `"side_panel":true`) || strings.Contains(page, "appt.cal.booked_online") {
+		t.Fatalf("a desk booking's calendar panel is marked online: %s", page)
+	}
+}

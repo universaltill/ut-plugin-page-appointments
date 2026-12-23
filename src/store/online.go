@@ -63,6 +63,21 @@ func (r *Repository) OnlineOf(ctx context.Context, appointmentID string) (Online
 	return toOnline(rows[0]), true, nil
 }
 
+// OnlineIn maps each current row of [from, to) (the rows Current lists for
+// the same arguments) that came from the public page to who confirmed it,
+// in one query.
+func (r *Repository) OnlineIn(ctx context.Context, from, to time.Time, resourceID string) (map[string]string, error) {
+	rows, err := query(ctx, r.db, SQLListOnlineWindow, from.Unix(), to.Unix(), resourceID)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]string, len(rows))
+	for _, w := range rows {
+		out[w.str("appointment_id")] = w.str("confirmed_by")
+	}
+	return out, nil
+}
+
 // SaveOnlineBooking keeps the first answer for a booking id; a second call
 // for the same id changes nothing (the first reply is the reply).
 func (r *Repository) SaveOnlineBooking(ctx context.Context, o OnlineBooking) error {

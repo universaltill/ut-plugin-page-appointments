@@ -605,6 +605,18 @@ func (d *DB) Query(_ context.Context, q string, a ...any) ([]byte, error) {
 			}
 		}
 		rows = project(sorted(m, sortKeys("appointment_id")), "appointment_id", "customer_ref", "source")
+	case store.SQLListOnlineWindow:
+		cur := map[string]bool{}
+		for _, r := range d.listCurrent(a) {
+			cur[r["id"].(string)] = true
+		}
+		var m []rec
+		for _, o := range d.tables["online_bookings"] {
+			if cur[asStr(o["appointment_id"])] {
+				m = append(m, o)
+			}
+		}
+		rows = project(sorted(m, sortKeys("appointment_id")), "appointment_id", "confirmed_by")
 	case store.SQLGetOnlineBooking, store.SQLOnlineOfAppointment:
 		col := "booking_id"
 		if q == store.SQLOnlineOfAppointment {

@@ -192,4 +192,8 @@ const (
 	// SQLOnlineOfAppointment finds the online booking an appointment came
 	// from (the calendar marks it as booked online).
 	SQLOnlineOfAppointment = `SELECT booking_id, appointment_id, cloud_seq, status, confirmed_by, reply, received_at FROM online_bookings WHERE appointment_id = ?1 LIMIT 1`
+	// SQLListOnlineWindow lists the online origin of the rows SQLListCurrent
+	// returns for the same arguments: one host call marks a screen's
+	// bookings made online (the calendar panel reads the day's list).
+	SQLListOnlineWindow = `SELECT o.appointment_id AS appointment_id, o.confirmed_by AS confirmed_by FROM online_bookings o JOIN appointments a ON a.id = o.appointment_id WHERE a.end_utc + a.buffer_min * 60 > ?1 AND a.start_utc < ?2 AND (?3 = '' OR a.resource_id = ?3 OR EXISTS (SELECT 1 FROM appointment_holds x WHERE x.appointment_id = a.id AND x.resource_id = ?3)) AND NOT EXISTS (SELECT 1 FROM appointments s WHERE s.supersedes_id = a.id) ORDER BY o.appointment_id`
 )

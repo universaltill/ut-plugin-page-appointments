@@ -155,9 +155,14 @@ func (s *Store) Bookings(from, to time.Time) ([]calendar.Booking, error) {
 	if err != nil {
 		return nil, err
 	}
+	online, err := s.Repo.OnlineIn(s.ctx(), from, to, "")
+	if err != nil {
+		return nil, err
+	}
 	out := make([]calendar.Booking, len(rows))
 	for i, b := range rows {
 		out[i] = toCalendar(b)
+		out[i].Online = online[b.ID]
 	}
 	return out, s.withCustomers(out)
 }

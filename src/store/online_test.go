@@ -132,3 +132,32 @@ func TestOccupied_LongRangeInWindowsEachRowOnce(t *testing.T) {
 		}
 	})
 }
+
+// OnlineIn marks, in one query, the rows of a window that came from the
+// public page (the calendar panel reads the day's list, not one row).
+func TestOnline_InWindowMarksOnlyThoseRows(t *testing.T) {
+	forEachBackend(t, func(t *testing.T, e *env) {
+		web := mustCreate(t, e, "r1", at(15, 10, 0), "Ann")
+		desk := mustCreate(t, e, "r1", at(15, 11, 0), "Bea")
+		later := mustCreate(t, e, "r1", at(17, 10, 0), "Cy")
+		for i, o := range []store.OnlineBooking{
+			{BookingID: "c1", AppointmentID: web.ID, Status: "confirmed", ConfirmedBy: "cloud", Reply: `{"result":"accepted"}`, At: at(14, 8, 0)},
+			{BookingID: "c2", AppointmentID: later.ID, Status: "requested", ConfirmedBy: "main_till", Reply: `{"result":"accepted"}`, At: at(14, 8, 0)},
+			{BookingID: "c3", Status: "requested", Reply: `{"result":"declined","reason":"slot_taken"}`, At: at(14, 8, 0)},
+		} {
+			if err := e.repo.SaveOnlineBooking(ctx, o); err != nil {
+				t.Fatalf("%d: %v", i, err)
+			}
+		}
+		got, err := e.repo.OnlineIn(ctx, at(15, 0, 0), at(16, 0, 0), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != 1 || got[web.ID] != "cloud" || got[desk.ID] != "" {
+			t.Fatalf("online in window: %+v", got)
+		}
+		if other, err := e.repo.OnlineIn(ctx, at(15, 0, 0), at(16, 0, 0), "r2"); err != nil || len(other) != 0 {
+			t.Fatalf("another person's window: %+v %v", other, err)
+		}
+	})
+}
