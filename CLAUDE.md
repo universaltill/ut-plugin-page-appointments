@@ -138,8 +138,8 @@ writer). Manifest contract: ut-docs `reference/plugin-manifest.md`.
   `online.ForcedActor`). `<id>.online.page` stores the page link (https
   only). Lead time and horizon are on the Settings page; auto-confirm, "new
   persons online" and a type's "Bookable online" are still stored but not
-  shown or read. `min_pos_version` is 0.44.7, the first till after v0.44.6
-  (which cannot upload the feed or deliver the event); `validate.sh` checks
+  shown or read. `min_pos_version` is 0.45.0, the first till release that can
+  upload the feed, delete it at switch-off and deliver the event; `validate.sh` checks
   it and the exact `cloud_records` block, and core does not enforce it at
   install today. A wider `cloud_records` declaration (a new item, a new
   `personal` value) needs its own review record first (ADR-0270 section 3).

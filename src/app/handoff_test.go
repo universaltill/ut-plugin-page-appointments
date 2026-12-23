@@ -302,8 +302,8 @@ func TestManifestMinPOSVersion(t *testing.T) {
 	if err := json.Unmarshal(b, &m); err != nil {
 		t.Fatal(err)
 	}
-	if m.MinPOS != "0.44.7" {
-		t.Fatalf("min_pos_version %q, want 0.44.7 (the first till after v0.44.6, which cannot upload the feed or deliver a booking)", m.MinPOS)
+	if m.MinPOS != "0.45.0" {
+		t.Fatalf("min_pos_version %q, want 0.45.0 (the till release that carries the snapshot upload, its delete and the plugin event directive)", m.MinPOS)
 	}
 }
 
