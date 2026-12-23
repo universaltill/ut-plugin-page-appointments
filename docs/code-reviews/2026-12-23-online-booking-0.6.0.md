@@ -22,7 +22,7 @@ and notice text ships once a Fable legal review approves it.
 | Released list for till cancels (ut-docs#8692): the snapshot lists, in `released`, the cloud's own booking ids (32 lowercase hex) of online visits that are cancelled (by the shop or by the client) or marked a no-show on the till, for visits that start between two days ago and the end of the horizon, at most 500. The cloud sets those bookings to `cancelled` and offers the time again. | `src/store/sql.go` `SQLListReleasedOnline`, `src/store/online.go` `ReleasedOnline`, `src/feed/feed.go` `released` | `9709f7c` |
 | Auto-confirm of a free time (owner decision 2026-12-23): in mode "Ask this till first" a request for a time that is still free by the till's own rules is booked and confirmed at once; no staff Accept. Staff cancel it on the calendar like any booking. | `src/online/booking.go`, `locales/en.json` `appointments.setting.online_mode.help` | `4bece38`, `974802b` |
 | Calendar: the booking panel says "Booked online"; with sign-in off the tab bar offers every section. | `src/calendar`, `src/app/sections.go` | `18f4733`, `e978213`, `c9fd33f` |
-| Wording from this review (below). | `locales/en.json`, `manifest.json`, `README.md`, `locales/locales_test.go` | `751a3c4` (red), `8431588` (green); after the independent pass `0f78a42` (red), `62b1f12` (green) |
+| Wording from this review (below). | `locales/en.json`, `manifest.json`, `README.md`, `locales/locales_test.go` | `751a3c4` (red), `8431588` (green); after the independent pass `0f78a42` (red), `62b1f12` (green); after the behaviour change `5432056` (red), `3d0ba01` (green) |
 
 Permissions new in 0.6.0: `cloud:records`, `cloud:directive`. New manifest
 blocks: `cloud_records`, `settings` (`online_booking_enabled`, off by default;
@@ -99,9 +99,9 @@ triggered by this change.
 | L3 | `released` holds only ids of the cloud's shape (`^[0-9a-f]{32}$`), each once, at most 500; a till-made id never matches. The visits listed are in state `cancelled_by_client`, `cancelled_by_shop` or `no_show`. | `src/feed/feed.go:83-102`; `src/store/sql.go` `SQLListReleasedOnline` |
 | L4 | The cloud sets this shop's bookings among those ids that are `requested` or `confirmed` to `cancelled`, frees their slot claims, does not store the list, logs a count only, and sends the client nothing ("no client notices exist yet"). | ut-cloud `debug/online-booking` `5c53bc981`: `internal/bookinghost/service.go` `Report`, `cancelReleased`; `docs/api-reference.md` "Cancel from the till" |
 | L5 | In the cloud a cancelled booking's contact (full name, phone, email) is cleared 24 hours after the cancel, and the row is deleted 90 days after it. | same file, sweep (`StatusIn(StatusDeclined, StatusCancelled)` with `UpdatedAtLT`), `ContactGrace`, `RowRetention` |
-| L6 | **Core shows no words for `cloud:records`.** `permissionDescKeys` has `cloud:directive` but no `cloud:records`, and `web/locales/en.json` has no `plugins.permissions.desc.cloud_records`. The store card and the update question (`plugins.update.permissions.question`: "%s v%s asks for new permissions: %s. Allow them and update?") therefore show the bare name `cloud:records`. Nothing in core shows the `personal` list. | universal-till `debug/online-booking` `fb6855263`: `internal/pages/plugin_permission_view.go:39-74`, `internal/pages/plugin_api.go:1073-1097`, `web/locales/en.json:2015-2040` |
+| L6 | *(As first read at `fb6855263`; core `1857d4c4f` added the line of F3.)* **Core shows no words for `cloud:records`.** `permissionDescKeys` has `cloud:directive` but no `cloud:records`, and `web/locales/en.json` has no `plugins.permissions.desc.cloud_records`. The store card and the update question (`plugins.update.permissions.question`: "%s v%s asks for new permissions: %s. Allow them and update?") therefore show the bare name `cloud:records`. Nothing in core shows the `personal` list. | universal-till `debug/online-booking` `fb6855263`: `internal/pages/plugin_permission_view.go:39-74`, `internal/pages/plugin_api.go:1073-1097`, `web/locales/en.json:2015-2040` |
 | L7 | Core asks a manager to approve an update only for newly declared permission names (`permissionsNeedingConsent`). A later change of a `personal` list under the same permission would raise no question. | universal-till `internal/plugins/permission_consent.go:36-56` |
-| L8 | **Switching the setting off tells the cloud nothing.** The plugin puts no snapshot while it is off and core's gate refuses any upload. The cloud goes on resolving the page until its copy's `as_of` is 72 hours old (`MaxProjectionAge`), and deletes the copy 90 days after the last report. The plugin applies a `booking.created` event whatever the switch says. A snapshot with mode `pause` makes the page unavailable. | `src/app/online.go:120-123`, `:204-217`; universal-till `internal/plugins/wasm_cloud_records.go` `cloudSnapshotAllowed`; ut-cloud `internal/bookinghost/service.go:78`, `:355-395`, `:986` |
+| L8 | *(As first read; changed the same day, see L12 to L16.)* **Switching the setting off tells the cloud nothing.** The plugin puts no snapshot while it is off and core's gate refuses any upload. The cloud goes on resolving the page until its copy's `as_of` is 72 hours old (`MaxProjectionAge`), and deletes the copy 90 days after the last report. The plugin applies a `booking.created` event whatever the switch says. A snapshot with mode `pause` makes the page unavailable. | `src/app/online.go:120-123`, `:204-217`; universal-till `internal/plugins/wasm_cloud_records.go` `cloudSnapshotAllowed`; ut-cloud `internal/bookinghost/service.go:78`, `:355-395`, `:986` |
 | L9 | The cloud does not yet check an upload against its own copy of the signed manifest or a registry's highest `personal` values ("Not yet: the check against the cloud's own copy of the plugin's signed release manifest"). | ut-cloud `docs/api-reference.md`, plugin records section |
 | L10 | The notice `booking-privacy-v2` says the booking records "whether the booking was requested, confirmed or expired". `declined` (till answer) and `cancelled` (L4) are now reachable. ADR-0267's note of 2026-12-23 lists "any other new way a booking ends" among the changes that need a new notice version before they go live. | ut-cloud `locales/en-GB.json` `booking_page.notice.what.text`; ut-docs `adr/0267-…md` note "notice gate G4"; `legal-reviews/2026-12-22-online-booking-privacy-notice.md` R20 |
 | L11 | DPA `dpa-v1.1` clause 3.4 lists the booking's status and the staff and availability details the till sends; clause 3.6 says the contact is removed about a day "after the booking request expires or otherwise ends". Neither says the till reports a cancel by booking reference. | ut-docs `legal-reviews/2026-12-23-dpa-v1-1-online-booking.md` section 11 |
@@ -126,9 +126,9 @@ DPA are in their own records.
 
 | # | Finding | Severity / likelihood | Current text | Approved text | Where | State |
 |---|---|---|---|---|---|---|
-| F1 | The switch's help did not say that a booking reference leaves the till on a cancel or no-show, although the manifest now declares `client_ref`; it named "your booking page" as the receiver and not Universal Till's cloud service; it did not say time off is sent. The help is the only place a manager is told in words what the upload carries (L6). Art. 28(3)(a): the instruction must cover what is sent. | High / certain | "On: this till sends your booking page what it needs to offer times: your services and prices, the people who serve as named on the calendar, their working hours and when they are busy. The name of a person who booked is never sent. Needs a plan with online booking and the main till. Off: nothing is sent and the page takes no bookings." | "On: this till sends Universal Till's cloud service, which runs your booking page, what the page needs to offer times: your services and prices, the people who serve as named on the calendar, their working hours and when they are busy or off (no reason is sent). When a booking made online is cancelled or marked a no-show on this till, the till also sends that booking's reference, so the page can offer the time again. This till never sends the name, phone number or email of a person who booked. Needs a plan with online booking and the main till. Off: this till stops sending these details and the references of cancelled bookings; it still answers each booking that arrives from the page. The page can still take bookings for up to 3 days, until the details it last received are too old; to stop bookings sooner, leave this on and set \"When someone books online\" to Paused (the page follows within about 15 minutes while this till is online). A booking you cancel while this is off stays booked on the page until you switch this on again. What was already sent is deleted after 90 days without new details; backup copies expire later." | plugin `locales/en.json` `appointments.setting.online_enabled.help` | **Done**, `8431588` and `62b1f12`; pinned by `TestOnlineEnabledHelpSaysWhatIsSent_G2` |
-| F2 | "Off: nothing is sent and the page takes no bookings" was a promise the product does not keep (L8): the page can take bookings for up to 72 hours after the switch goes off, and they are applied on the till. | High / certain for any shop that switches off | (last sentence of the text above) | (the approved text above from "Off:" to its end) | same key | **Done**, `8431588` and `62b1f12`. The behaviour itself is X1 |
-| F3 | The install and update question shows the bare name `cloud:records` with no words (L6). ADR-0270 section 1 says the declaration "is shown in the install permission prompt and the store listing"; gate G2 asks for reviewed wording. A manager approves a permission that lets personal data leave the till without being told so. | High / certain | none (key missing) | New key `plugins.permissions.desc.cloud_records`: "Send data from this plugin to Universal Till's cloud service, for your shop's account and for an online feature you switch on in the plugin's settings. This can include details about your staff (names as you entered them, working hours, time off) and references that the cloud service can link to one of your customers. It sends nothing while that feature is off or your plan does not include it. Only plugins published by Universal Till can have this permission." | universal-till `web/locales/en.json` (new key, with its `web/i18n-meta` entry) and `internal/pages/plugin_permission_view.go` `permissionDescKeys`: `"cloud:records": "plugins.permissions.desc.cloud_records"` | **To route to core** (not edited here) |
+| F1 | The switch's help did not say that a booking reference leaves the till on a cancel or no-show, although the manifest now declares `client_ref`; it named "your booking page" as the receiver and not Universal Till's cloud service; it did not say time off is sent. The help is the only place a manager is told in words what the upload carries (L6). Art. 28(3)(a): the instruction must cover what is sent. | High / certain | "On: this till sends your booking page what it needs to offer times: your services and prices, the people who serve as named on the calendar, their working hours and when they are busy. The name of a person who booked is never sent. Needs a plan with online booking and the main till. Off: nothing is sent and the page takes no bookings." | "On: this till sends Universal Till's cloud service, which runs your booking page, what the page needs to offer times: your services and prices, the people who serve as named on the calendar, their working hours and when they are busy or off (no reason is sent). When a booking made online is cancelled or marked a no-show on this till, the till also sends that booking's reference, so the page can offer the time again. This till never sends the name, phone number or email of a person who booked. Needs a plan with online booking and the main till. Off: this till tells the cloud service to delete the details it sent. While this till is online, the page closes and the details are deleted straight away. A till that is offline does it when it is online again; until then the page can stay open for up to 3 days, and the details are deleted after 90 days at the latest. Backup copies expire later. Bookings already made are not deleted, and this till still answers one made before the page closed. A booking you cancel while this is off is passed on only when you switch this on again. Your page link stays the same; after you switch this on again the page opens within about 15 minutes while this till is online." | plugin `locales/en.json` `appointments.setting.online_enabled.help` | **Done**, `8431588`, `62b1f12`, and after the behaviour change `5432056` (red) and `3d0ba01` (green; third round, below); pinned by `TestOnlineEnabledHelpSaysWhatIsSent_G2` |
+| F2 | "Off: nothing is sent and the page takes no bookings" was a promise the product does not keep (L8): the page can take bookings for up to 72 hours after the switch goes off, and they are applied on the till. | High / certain for any shop that switches off | (last sentence of the text above) | (the approved text above from "Off:" to its end) | same key | **Done**, `8431588` and `62b1f12`; rewritten again in the third round (F1b) when the behaviour changed (X1) |
+| F3 | The install and update question shows the bare name `cloud:records` with no words (L6). ADR-0270 section 1 says the declaration "is shown in the install permission prompt and the store listing"; gate G2 asks for reviewed wording. A manager approves a permission that lets personal data leave the till without being told so. | High / certain | none (key missing) | New key `plugins.permissions.desc.cloud_records`: "Send data from this plugin to Universal Till's cloud service, for your shop's account and for an online feature you switch on in the plugin's settings. This can include details about your staff (names as you entered them, working hours, time off) and references that the cloud service can link to one of your customers. It sends nothing while that feature is off or your plan does not include it. Only plugins published by Universal Till can have this permission." | universal-till `web/locales/en.json` (new key, with its `web/i18n-meta` entry) and `internal/pages/plugin_permission_view.go` `permissionDescKeys`: `"cloud:records": "plugins.permissions.desc.cloud_records"` | **In core** as `1857d4c4f` with exactly this text (read 2026-12-23). After the behaviour change one sentence is inexact: see the third round, F3a |
 | F4 | Under ADR-0267's note of 2026-12-23 a new way a booking ends needs a new notice version before it goes live. The till's cancel makes `cancelled` reachable (L4); `declined` already was (R20). The notice's list of statuses is then incomplete (L10). The rest of the notice stays accurate: "after the booking request expires or otherwise ends" covers a cancel, and the cloud clears the contact about a day after it (L5). | Medium / certain | "…whether the booking was requested, confirmed or expired, when you made it…" | "…whether the booking was requested, confirmed, declined, cancelled (also when {{shop}} recorded that you did not come) or expired, when you made it…"; version line "Version booking-privacy-v3, 23 December 2026"; `ONLINE_BOOKING_NOTICE_VERSION` = `booking-privacy-v3` through ut-infra Terraform. Approved here as the text of `booking-privacy-v3` together with F5. | ut-cloud `locales/en-GB.json` `booking_page.notice.what.text`, `booking_page.notice.version` (and the other locale files, English governs); ut-infra variable `online_booking_notice_version` | **To route to cloud and infra** |
 
 **Should fix**
@@ -145,7 +145,7 @@ DPA are in their own records.
 
 | # | Note |
 |---|---|
-| X1 | ADR-0270 section 5 says a function snapshot and every derived copy are deleted within 24 hours of the shop turning the feature off. As built (L8) nothing is deleted before 90 days and the page stays open up to 72 hours. `dpa-v1.1` clause 3.6 already says 90 days, and the help now says both, so no text is untrue; the ADR and the code disagree. Either core tells the cloud when the gate closes, or ADR-0270 gets a dated note. |
+| X1 | **Resolved: code changed to follow ADR-0270 section 5** (core `e3e51c514`, cloud `70928c77e`, plugin `ddb32c6`; contract `unitill/temp/booking-contract-1223.md` section B2). Switching the setting off, losing `cloud:records`, or an uninstall makes the main till send one delete for its snapshot; the cloud empties the stored projection and closes the page at once. The cloud's own switch or a plan without online booking closes the page at once and its hourly sweep deletes the snapshot. An offline till keeps the 72-hour and 90-day rules. The help was rewritten for this (third round). |
 | X2 | ADR-0270 section 3 "Change of scope" (a manager accepts before a widened `personal` uploads) is not built in core (L7). Not triggered by 0.6.0. Until it is built, any later change to this plugin's `cloud_records` block must not ship. |
 | X3 | The cloud's check of an upload against its own copy of the signed manifest, and a registry cap on `personal`, are not built (L9). The declaration is then a statement only; `scripts/validate.sh` and `src/app/online_test.go` pin it on the plugin side. |
 | X4 | In the cloud a no-show reported by the till is stored as `cancelled`. The notice names no "no-show" status, so nothing is untrue; the shop's `my.` diary will show "cancelled" for a no-show. |
@@ -170,6 +170,42 @@ first-party rule (F3); nobody can tell a cancelled client (F6, X6). It
 noted that ut-cloud `internal/bookinghost/service.go` was being edited
 while it read, so line numbers there are approximate.
 
+### Third round: the behaviour changed (2026-12-23, later the same day)
+
+The coordinator decided that ADR-0270 section 5 wins over the first code
+(X1). Facts read again before rewriting:
+
+| # | Fact | Source |
+|---|---|---|
+| L12 | When the plugin's `requires_setting` goes off on the main till, `cloud:records` is revoked, or the plugin is switched off or uninstalled, core drops the queued snapshot and records a pending delete, then sends `DELETE …/stores/plugin-records/snapshot` (no body). 429, 401, 5xx and network errors keep it pending; it survives a restart. Never for a snapshot the cloud never got, on a satellite, or for a plan lapse. | universal-till `e3e51c514` (commit text and file list; `internal/pluginsnapshotupload/delete.go`); contract section B2 |
+| L13 | On that delete the cloud empties the projection row (payload and engine version, `cleared_at` set), drops the cached availability, and the page answers as for a shop with no page; the row keeps the public key, so the link is the same after off and on. Bookings are not touched. | ut-cloud `70928c77e` `internal/bookinghost/feature_off.go` `Forget`; `service.go` (`ClearedAt` checks) |
+| L14 | The cloud's sweep at start and every hour does the same for a shop whose plan no longer includes online booking or whose switch is known to be off; a till that is only offline keeps the 72-hour and 90-day rules. | same file, `SweepOff`, `RunOffSweep` |
+| L15 | While the setting is off the plugin forgets the hash of its last put, so the first trigger after switching on (at the latest the 15-minute tick) puts the feed; a refused feed is put again after one hour. | plugin `ddb32c6` `src/app/online.go`; contract B2 |
+| L16 | `publishFeed` still returns before building anything while the setting is off, so a cancel made then is in no upload until it is on again. `onBookingCreated` still has no switch check. | `src/app/online.go` |
+
+Findings:
+
+| # | Finding | Severity / likelihood | Current text | Approved text | Where | State |
+|---|---|---|---|---|---|---|
+| F1b | Two sentences of the approved help became untrue: the page no longer stays open for up to 3 days when an online till is switched off, and the details are no longer kept for 90 days. The Paused advice is no longer needed there (the mode help still explains Paused). | High / certain | "The page can still take bookings for up to 3 days, … to Paused (…)." and "What was already sent is deleted after 90 days without new details; backup copies expire later." | the approved text of F1 above, from "Off:" to its end | plugin `appointments.setting.online_enabled.help` | **Done** (`5432056` red, `3d0ba01` green) |
+| F3a | The core line says "It sends nothing while that feature is off or your plan does not include it." When the feature is switched off the till now sends one delete request (shop, plugin id and snapshot name; no content). No shop data leaves, so the promise a manager relies on holds; the sentence is inexact, not untrue in substance. | Low / certain | "It sends nothing while that feature is off or your plan does not include it." | "While that feature is off or your plan does not include it, no data is sent. When you switch the feature off, this till asks the cloud service to delete what the plugin sent." | universal-till `web/locales/en.json` `plugins.permissions.desc.cloud_records` (and its meta entry and any test that pins it) | **To route to core** (should fix, not blocking) |
+| F8a | F8's DPA bullet stays. In the same next DPA version, clause 3.6's sentence "the staff and availability details your till sends us are replaced each time it sends new ones, and deleted if it has sent none for 90 days" should gain: "; they are deleted when you switch online booking off on your till, or within 24 hours when online booking is off for your shop on our side". `dpa-v1.1` is not made untrue (deletion now happens sooner than it says). | Low / certain | as quoted | as quoted | ut-website `dpa.mdx`, next version | **To route** (not blocking) |
+
+**Backup clause: kept**, as "Backup copies expire later." The live copy is
+deleted at once, but no one verified how long a database backup holds the
+emptied row's earlier content, and "deleted straight away" alone would
+overclaim (the same point as R6 of the notice record). No number is given
+because none was verified for this data.
+
+**The client notice needs no change for this.** F4 and F5
+(`booking-privacy-v3`) stand as written: feature off deletes the shop's
+availability details, not bookings; a client's booking, its contact
+clearing about a day after it ends and the 90-day entry are untouched (L13).
+
+The help says nothing about Universal Till's own switch or a plan change
+closing the page (L14): that is not the manager's action on this setting,
+and "Needs a plan with online booking" stays. Not added; noted here.
+
 ### Is `client_ref` the right declaration?
 
 Yes. ADR-0270 section 1 names a booking id as the example of `client_ref`,
@@ -182,11 +218,12 @@ labels, working hours and time off without reasons are sent.
 
 **APPROVED with the listed text changes.** The declaration
 `personal: ["staff", "client_ref"]` is approved as it stands. The plugin's
-own texts (F1, F2, F6, F7) are changed and committed. The approval of the
-release for a real shop depends on two texts outside this repo: F3 (core,
-the words for `cloud:records`) and F4 with F5 (cloud, `booking-privacy-v3`).
-Until F3 is in the till release named in `min_pos_version`, the install
-question is not approved wording. Residual risk: X1 to X3. This is a ranked
+own texts (F1, F2, F6, F7) are changed and committed. Re-approved after the behaviour change of the third round (F1b). F3 is
+in core (`1857d4c4f`), so the install question now has approved wording
+once the till release named in `min_pos_version` carries it; F3a is a
+should-fix there. The approval of the release for a real shop still depends
+on one text outside this repo: F4 with F5 (cloud, `booking-privacy-v3`).
+Residual risk: X2, X3 and X6; X1 is resolved. This is a ranked
 review, not a statement that the text is compliant.
 
 ### Unverified
@@ -201,7 +238,11 @@ review, not a statement that the text is compliant.
   `internal/merchantexport` can read a client's sealed contact.
 - Any length limit on a manifest `description` in the marketplace upload
   (none found in universal-till `internal/plugins/manifest.go`).
-- The core and cloud worktrees were read at `fb6855263` and `5c53bc981`;
+- For the third round core `e3e51c514` was read by its commit text and
+  file list and the contract section B2, not line by line; cloud `Forget`
+  and `SweepOff` were read in code. That core sends the delete "straight
+  away" rests on its upload loop (2 s) and was not timed.
+- The core and cloud worktrees were first read at `fb6855263` and `5c53bc981`;
   other agents were editing the cloud worktree (`service.go`) and this
   plugin's `src/app` and `src/store` (a hold-back of `released` when the
   cloud refuses the field) during the review. Those uncommitted changes
@@ -216,3 +257,33 @@ filled by the lead from the Tester run
 ## Independent review
 
 filled by the lead from the Reviewer run
+
+## Review of the cancel from the till (ut-docs#8692)
+
+From the developer, 2026-12-23 (format only edited).
+
+No blocker. Findings and resolution:
+
+1. At the 500 cap the list dropped the wrong end; it now keeps upcoming
+   visits soonest first, then past ones most recent first.
+2. The recursive statement started from every online booking ever stored; it
+   now starts from the cancelled or no-show rows of the window and walks
+   back along a move's chain, so its cost is bounded by the window;
+   moved-then-cancelled stays correct (store test on memdb and SQLite,
+   real-host run through the plugin DB guard).
+3. Against a cloud that does not know `released` every upload was refused
+   for as long as a cancelled visit stayed in the window (by visit start,
+   48 h ago to the end of the horizon); the plugin now reads `last_refusal`
+   and, when the last put carried the list and was refused as
+   `invalid_request`, puts a plain feed and holds the list back 6 h before
+   one retry.
+
+Accepted notes: other replicas offer the freed time within the 15 s
+availability cache; a no-show shows as cancelled in the cloud; no
+concurrency test against `ApplyResult` (safe by the status guard, read from
+code).
+
+Feature off (ADR-0270 section 5, ut-docs#8637): while the setting is off the
+plugin forgets the content hash of its last put, so the first trigger after
+switching on again puts the feed; a feed the cloud refused is put again
+after one hour, not six.
