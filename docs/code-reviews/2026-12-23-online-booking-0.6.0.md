@@ -28,8 +28,8 @@ Permissions new in 0.6.0: `cloud:records`, `cloud:directive`. New manifest
 blocks: `cloud_records`, `settings` (`online_booking_enabled`, off by default;
 `online_booking_mode`, default `request`), two hooks.
 
-`min_pos_version`: `0.45.0`, the till release that carries the core change
-(number given by the coordinator, 2026-12-23); `scripts/validate.sh` refuses
+`min_pos_version`: `0.45.1`, the till release that carries the core change
+(number given by the coordinator, 2026-12-23; v0.45.0 ships without it); `scripts/validate.sh` refuses
 anything below that.
 
 ## Declared deviations from ADR-0267 section 6

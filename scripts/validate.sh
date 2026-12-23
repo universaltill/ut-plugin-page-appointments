@@ -26,12 +26,12 @@ if m.get("runtime") == "wasm":
     if not ep.endswith(".wasm"): errs.append("wasm runtime needs a .wasm entrypoint")
     elif not os.path.isfile(ep): errs.append(f"module not found: {ep} (run scripts/build.sh)")
 if m.get("device_arch") != "any": errs.append("device_arch must be 'any'")
-# min_pos_version: universal-till v0.45.0, the first release with the
+# min_pos_version: universal-till v0.45.1, the first release with the
 # snapshot upload, its delete at switch-off and the plugin event directive
 # online booking needs (ut-docs#8637); core compares parts numerically.
 mpv = m.get("min_pos_version", "")
-if not re.match(r'^\d+\.\d+\.\d+$', mpv) or tuple(int(x) for x in mpv.split(".")) < (0, 45, 0):
-    errs.append("min_pos_version must be a version >= 0.45.0 (cloud snapshot upload and plugin event directive)")
+if not re.match(r'^\d+\.\d+\.\d+$', mpv) or tuple(int(x) for x in mpv.split(".")) < (0, 45, 1):
+    errs.append("min_pos_version must be a version >= 0.45.1 (cloud snapshot upload and plugin event directive)")
 if m.get("canonical_type") != "page": errs.append("canonical_type must be 'page'")
 want = ["events:receive", "ui:page", "db:own", "schedule", "view:sales", "view:inventory", "view:shop", "view:users", "records:sync", "customers:pick", "cloud:records", "cloud:directive"]  # view:users: sign-in links (0.5.0+); customers:pick: booking customers (0.5.0+); cloud:*: online booking (0.6.0+)
 if sorted(m.get("permissions", [])) != sorted(want): errs.append(f"permissions must be exactly {want}")
