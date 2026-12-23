@@ -92,7 +92,7 @@ func TestOnlineModeHelpSaysConfirmedAutomatically_8637(t *testing.T) {
 // is where a manager learns what leaves the till. It names who receives it,
 // the booking reference sent when an online booking is cancelled or marked a
 // no-show (the manifest's client_ref), what is never sent, and what Off
-// really does: the page can go on for up to 3 days, and Paused stops it.
+// really does: the till asks the cloud to delete what it sent.
 func TestOnlineEnabledHelpSaysWhatIsSent_G2(t *testing.T) {
 	got := Lookup("en", "appointments.setting.online_enabled.help")
 	for _, want := range []string{
@@ -101,23 +101,27 @@ func TestOnlineEnabledHelpSaysWhatIsSent_G2(t *testing.T) {
 		"cancelled or marked a no-show on this till",
 		"that booking's reference",
 		"never sends the name, phone number or email",
+		// Off, as built after ADR-0270 section 5 won over the first code
+		// (core e3e51c514, cloud 70928c77e, plugin ddb32c6): the till asks
+		// the cloud to delete what it sent; online, the page closes and the
+		// details go straight away; offline, the older limits hold.
+		"Off: this till tells the cloud service to delete the details it sent",
+		"the page closes and the details are deleted straight away",
 		"up to 3 days",
-		"Paused",
-		"deleted after 90 days",
-		// independent pass 2026-12-23: Off still answers a booking that
-		// arrives, a cancel made while Off does not reach the page, Paused
-		// follows on the next tick, and backups outlive the 90 days
-		"it still answers each booking that arrives from the page",
-		"A booking you cancel while this is off stays booked on the page",
+		"deleted after 90 days at the latest",
+		"Backup copies expire later",
+		"Bookings already made are not deleted",
+		"still answers one made before the page closed",
+		"A booking you cancel while this is off is passed on only when you switch this on again",
+		"Your page link stays the same",
 		"within about 15 minutes",
-		"backup copies expire later",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("online enabled help lacks %q: %s", want, got)
 		}
 	}
 	// No claim the product does not keep, and none ADR-0270 G2 forbids.
-	for _, not := range []string{"Off: nothing is sent and the page takes no bookings", "sends nothing more", "no personal data", "sealed", "secure", "private", "compliant", "anonymous"} {
+	for _, not := range []string{"Off: nothing is sent and the page takes no bookings", "sends nothing more", "The page can still take bookings for up to 3 days", "What was already sent is deleted after 90 days", "no personal data", "sealed", "secure", "private", "compliant", "anonymous"} {
 		if strings.Contains(strings.ToLower(got), strings.ToLower(not)) {
 			t.Errorf("online enabled help must not say %q: %s", not, got)
 		}
