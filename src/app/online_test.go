@@ -632,3 +632,85 @@ func TestHostCloudReadsTheRefusalFromTheHost(t *testing.T) {
 	}
 	var _ app.CloudRefusals = app.HostCloud{}
 }
+
+// Feature off and on again (ADR-0270 section 5, ut-docs#8637): when online
+// booking is switched off the cloud deletes what it stored, so an unchanged
+// feed must be put again as soon as the switch is back on, not after the
+// six-hour freshness.
+func TestSwitchedOffAndOnAgainPutsTheFeedAtOnce(t *testing.T) {
+	r, h := onlineRigWith(t, app.HostCloud{})
+	puts := func() int { return h.Calls["cloud_snapshot_put"] }
+	tick := func() {
+		t.Helper()
+		r.now = r.now.Add(15 * time.Minute)
+		r.send(t, app.TickEvent, map[string]any{})
+	}
+	tick()
+	if puts() != 1 {
+		t.Fatalf("%d puts on the first tick, want 1", puts())
+	}
+	tick()
+	if puts() != 1 {
+		t.Fatalf("an unchanged feed was put again: %d puts", puts())
+	}
+	h.Settings["online_booking_enabled"] = "false"
+	tick()
+	if puts() != 1 {
+		t.Fatalf("a feed was put while off: %d puts", puts())
+	}
+	h.Settings["online_booking_enabled"] = "true"
+	tick()
+	if puts() != 2 {
+		t.Fatalf("%d puts after switching on again, want 2 (the cloud deleted its copy)", puts())
+	}
+	tick()
+	if puts() != 2 {
+		t.Fatalf("flapping after switching on again: %d puts", puts())
+	}
+}
+
+// A feed the cloud refused (its switch or the plan was off) is put again
+// within the hour, not after six: the cloud deletes its copy while the
+// feature is off, and the page stays closed until a feed is accepted again.
+func TestARefusedFeedIsPutAgainWithinTheHour(t *testing.T) {
+	cloud := &refusingCloud{}
+	r, h := onlineRigWith(t, cloud)
+	puts := func() int { return h.Calls["cloud_snapshot_put"] }
+	tick := func(after time.Duration) {
+		t.Helper()
+		r.now = r.now.Add(after)
+		r.send(t, app.TickEvent, map[string]any{})
+	}
+	tick(15 * time.Minute)
+	if puts() != 1 {
+		t.Fatalf("%d puts on the first tick, want 1", puts())
+	}
+	cloud.refusal = "feature_off"
+	tick(15 * time.Minute)
+	tick(15 * time.Minute)
+	if puts() != 1 {
+		t.Fatalf("a refused feed was retried within the hour: %d puts", puts())
+	}
+	tick(30 * time.Minute) // one hour after the put
+	if puts() != 2 {
+		t.Fatalf("%d puts an hour after a refused feed, want 2", puts())
+	}
+	// accepted now: back to the six-hour freshness, and the state is not
+	// read before the hour
+	cloud.refusal = ""
+	asked := cloud.asked
+	tick(15 * time.Minute)
+	if cloud.asked != asked {
+		t.Fatal("the upload state was read within the hour")
+	}
+	for i := 0; i < 4; i++ {
+		tick(time.Hour)
+	}
+	if puts() != 2 {
+		t.Fatalf("an accepted feed was put again before its freshness: %d puts", puts())
+	}
+	tick(2 * time.Hour)
+	if puts() != 3 {
+		t.Fatalf("%d puts after the freshness, want 3", puts())
+	}
+}

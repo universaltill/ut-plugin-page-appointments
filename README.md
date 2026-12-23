@@ -151,7 +151,17 @@ published until ADR-0221 is accepted and the owner enables publishing.
   last put carried the list and was refused that way it puts a plain feed
   on the next trigger (at the latest the 15-minute tick) and holds the list
   back for six hours before one more try (`releasedHeldBack`), so the
-  availability keeps arriving and only the cancel is late. The cloud's cancel is final: when a manager corrects a no-show
+  availability keeps arriving and only the cancel is late.
+- **Feature off and on again (ADR-0270 section 5).** When online booking is
+  switched off on the till, core tells the cloud to delete the stored feed
+  at once and the page closes; the cloud does the same within the hour when
+  its own switch or the plan is off. So while the setting is off the plugin
+  forgets the content hash of its last put: the first trigger after
+  switching on again puts the feed even when nothing changed. And a feed
+  the cloud refused is put again one hour later (`refusedRetry`), not after
+  the six-hour freshness: the plugin reads the refusal with
+  `cloud_records_status`, at most once per tick after that hour. The page
+  link is the same after an off/on cycle. The cloud's cancel is final: when a manager corrects a no-show
   the id leaves the list, the cloud keeps its booking cancelled, and the
   till's busy time covers the visit, so the page does not offer the time.
   The till has no delete of a visit. Because these ids link to a client in

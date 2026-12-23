@@ -62,6 +62,10 @@ const (
 // cloud knows the till is alive (it stops offering times after 72 hours).
 const feedFreshness = 6 * time.Hour
 
+// refusedRetry: an unchanged feed whose last upload the cloud refused is put
+// again after this long (at most one refused upload an hour).
+const refusedRetry = time.Hour
+
 // releasedPast: a cancelled or no-show online visit is listed in the feed
 // until its start is this far in the past. Long enough for a till that was
 // offline over a weekend's closing to tell the cloud; short enough that the
@@ -183,8 +187,18 @@ func sellable(ctx context.Context, repo *store.Repository, d Deps) ([]online.Ser
 // no one who serves. A put the gate refuses (plan, switch) is not recorded,
 // so the next trigger tries again.
 func publishFeed(ctx context.Context, repo *store.Repository, d Deps, now time.Time) error {
-	if d.Cloud == nil || d.isReplica() || !d.onlineOn() {
+	if d.Cloud == nil || d.isReplica() {
 		return nil
+	}
+	if !d.onlineOn() {
+		// Switched off: the cloud deletes what it stored (ADR-0270 section
+		// 5), so what was last put no longer stands for what the cloud has.
+		// Forgetting it makes the first trigger after switching on again put
+		// the feed at once, not after feedFreshness.
+		if last, err := repo.Note(ctx, noteFeedHash); err != nil || last == "" {
+			return err
+		}
+		return repo.SaveNote(ctx, noteFeedHash, "")
 	}
 	set, err := repo.Settings(ctx)
 	if err != nil {
@@ -254,8 +268,18 @@ func publishFeed(ctx context.Context, repo *store.Repository, d Deps, now time.T
 	}
 	if last == hash {
 		at, _ := repo.Note(ctx, noteFeedPutAt)
-		if n, err := strconv.ParseInt(at, 10, 64); err == nil && now.Sub(time.Unix(n, 0)) < feedFreshness {
-			return nil
+		if n, err := strconv.ParseInt(at, 10, 64); err == nil {
+			age := now.Sub(time.Unix(n, 0))
+			if age >= 0 && age < refusedRetry {
+				return nil
+			}
+			// A feed the cloud refused (its switch or the plan was off) is
+			// tried again after refusedRetry: the cloud keeps nothing while
+			// the feature is off there, so the page stays closed until a
+			// feed is accepted. The upload state is read only then.
+			if cr, ok := d.Cloud.(CloudRefusals); age < feedFreshness && (!ok || cr.LastRefusal(feed.Name) == "") {
+				return nil
+			}
 		}
 	}
 	raw, err := feed.Encode(p)
