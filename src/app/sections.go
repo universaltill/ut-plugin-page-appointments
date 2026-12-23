@@ -238,9 +238,11 @@ func markActions(v any, prefix string) {
 func key(k string) map[string]any { return map[string]any{"key": k} }
 
 // nav is the slim section navigation: the main sections, then the sub
-// pages of Team or Settings.
+// pages of Team or Settings. The role is read as the handler reads it
+// (Operator.IsManager: no operator, sign-in off, has no role limits), so
+// the bar offers exactly the sections the handler serves.
 func nav(sec *section, op *calendar.Operator) map[string]any {
-	mgr := op != nil && op.IsManager()
+	mgr := op.IsManager()
 	tab, sub := "", ""
 	if sec != nil {
 		tab, sub = sec.tab, sec.sub
