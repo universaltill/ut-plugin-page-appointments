@@ -118,8 +118,10 @@ writer). Manifest contract: ut-docs `reference/plugin-manifest.md`.
   are the shared contract of 2026-12-23, mirrored by ut-cloud
   `internal/bookinghost.Projection`, which decodes strictly: never add a
   field to the feed before the cloud knows it). `src/feed` is the pure
-  builder of feed P (snapshot `availability`, 256 KiB, staff data only: no
-  booking id, no name, no reason). `src/app/online.go` wires it:
+  builder of feed P (snapshot `availability`, 256 KiB: staff data, plus
+  `released`, the cloud's own booking ids of online visits cancelled or
+  marked no-show on the till, ut-docs#8692, declared `client_ref`; no name,
+  no id of the till's own, no reason). `src/app/online.go` wires it:
   `publishFeed` after every action and on the tick, put only when the
   content hash changed or after six hours (hash and time are notes in the
   settings table, `store.Note`), nothing while the manifest setting

@@ -122,9 +122,25 @@ published until ADR-0221 is accepted and the owner enables publishing.
   hours, the services (name, price, lengths, who does them), the online
   policy and every interval a person cannot be booked (bookings with their
   buffers, time off, locked protected times, a rota's off weeks). It carries
-  no name of a person who booked, no booking id, no reason for time off. It
-  is put after every change and on the 15-minute tick, only when its content
-  changed or six hours passed. A booking made on the public page arrives as
+  no name of a person who booked, no id of the till's own, no reason for
+  time off. It is put after every change and on the 15-minute tick, only
+  when its content changed or six hours passed.
+  Cancel from the till (ut-docs#8692): when staff cancel a visit that was
+  booked online (cancelled by the shop or by the client) or mark it a
+  no-show, the next snapshot, put by that same action, lists the cloud's own
+  booking id in `released` (`store.ReleasedOnline`), and the cloud cancels
+  its booking and offers the time on the page again. Only ids the cloud
+  itself sent are listed (32 lowercase hex), at most 500, newest visit
+  first, for visits that start between two days ago and the end of the
+  horizon; a desk booking is never listed, and a moved visit is listed only if the row
+  it became is cancelled. The field is absent while nothing is released.
+  The list is part of the content hash, so the put is not held back as
+  unchanged. The cloud's cancel is final: when a manager corrects a no-show
+  the id leaves the list, the cloud keeps its booking cancelled, and the
+  till's busy time covers the visit, so the page does not offer the time.
+  The till has no delete of a visit. Because these ids link to a client in
+  the cloud's hands, the manifest declares the snapshot
+  `personal: [staff, client_ref]` (ADR-0267 section 4, ADR-0270 section 1). A booking made on the public page arrives as
   the event `<plugin id>.booking.created` (`src/online`): a request is
   booked and confirmed automatically when the time is still free by the
   till's own rules (no staff Accept; staff cancel it on the calendar like

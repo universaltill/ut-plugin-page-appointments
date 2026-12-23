@@ -57,6 +57,12 @@ const (
 // cloud knows the till is alive (it stops offering times after 72 hours).
 const feedFreshness = 6 * time.Hour
 
+// releasedPast: a cancelled or no-show online visit is listed in the feed
+// until its start is this far in the past. Long enough for a till that was
+// offline over a weekend's closing to tell the cloud; short enough that the
+// list never grows with the shop's history.
+const releasedPast = 48 * time.Hour
+
 // Cloud is the plugin cloud records channel (cloud_snapshot_put; permission
 // cloud:records, manifest cloud_records). A nil Cloud turns the feed off.
 type Cloud interface {
@@ -151,6 +157,13 @@ func publishFeed(ctx context.Context, repo *store.Repository, d Deps, now time.T
 		return err
 	}
 	if in.Blocks, err = repo.Blocks(ctx, from, to); err != nil {
+		return err
+	}
+	// Cancel from the till (ut-docs#8692): the cloud's ids of the online
+	// bookings whose visit stopped holding its time. The list is part of the
+	// content hash, so a cancel is put at once and not held back as
+	// unchanged.
+	if in.Released, err = repo.ReleasedOnline(ctx, now.Add(-releasedPast), to, feed.MaxReleased); err != nil {
 		return err
 	}
 	p, err := feed.Build(in)

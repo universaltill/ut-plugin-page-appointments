@@ -6,8 +6,10 @@
 //
 // What it carries: the people who serve (id, label, kind), their weekly
 // hours, the services (name, price, lengths, who does them), the online
-// policy and every interval a person cannot be booked. What it never
-// carries: a client's name, a booking id, a reason for time off, a note.
+// policy, every interval a person cannot be booked and, since ut-docs#8692,
+// the cloud's own ids of online bookings the till no longer holds
+// (released). What it never carries: a client's name, an id of the till's
+// own (a desk booking, a moved row), a reason for time off, a note.
 //
 // Pure: no clock, no I/O; the same input gives the same bytes whatever the
 // order of resources, services and bookings.
@@ -49,6 +51,8 @@ const (
 	MaxLeadMin     = 20160
 	DefaultHorizon = 60
 	MaxHorizon     = 180
+	// MaxReleased bounds the released list (ut-cloud bookinghost.MaxReleased).
+	MaxReleased = 500
 	// maxBusyLen keeps one interval under the cloud's 31-day limit.
 	maxBusyLen = 30 * 24 * time.Hour
 )
@@ -75,6 +79,28 @@ var ErrNothingToOffer = errors.New("feed: no resource that serves")
 var ErrTooLarge = errors.New("feed: snapshot over 256 KiB")
 
 var idRe = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,64}$`)
+
+// cloudIDRe is the cloud's booking id: 32 lowercase hex (ut-cloud
+// bookinghost.ValidKey). The cloud refuses a whole snapshot for one id of
+// another shape, so nothing else is ever listed.
+var cloudIDRe = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
+// released keeps the ids of the cloud's shape, each once, in the given
+// order, at most MaxReleased. nil when there is none.
+func released(ids []string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, id := range ids {
+		if len(out) == MaxReleased {
+			break
+		}
+		if cloudIDRe.MatchString(id) && !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	return out
+}
 
 // Policy is the shop's online booking policy.
 type Policy struct {
@@ -136,6 +162,11 @@ type Projection struct {
 	Hours         []HoursRow    `json:"hours"`
 	Services      []ServiceRow  `json:"services"`
 	Busy          []BusyRow     `json:"busy"`
+	// Released lists the cloud's own booking ids whose visit the till no
+	// longer holds (cancelled or no-show): the cloud cancels them and offers
+	// the time again (ut-docs#8692). Absent when there is none, so the
+	// bytes are then what they were before the field existed.
+	Released []string `json:"released,omitempty"`
 }
 
 // Resource is a shop resource with the label its column shows.
@@ -170,6 +201,11 @@ type Input struct {
 	// the protected times in it.
 	Existing []engine.Appointment
 	Blocks   []engine.ProtectedBlock
+	// Released are the cloud's booking ids (online_bookings.booking_id)
+	// whose visit no longer holds its time on the till, newest visit first
+	// (ut-docs#8692). Never a local id: Build drops anything that is not
+	// the cloud's own id shape.
+	Released []string
 }
 
 // clean strips control and format characters, trims and clips to max bytes
@@ -332,6 +368,7 @@ func Build(in Input) (Projection, error) {
 		}
 	}
 	p.Services = services(in, who)
+	p.Released = released(in.Released)
 	for {
 		p.Policy.HorizonDays = horizon
 		p.Busy = busy(in, who, listed, horizon)

@@ -195,5 +195,12 @@ const (
 	// SQLListOnlineWindow lists the online origin of the rows SQLListCurrent
 	// returns for the same arguments: one host call marks a screen's
 	// bookings made online (the calendar panel reads the day's list).
-	SQLListOnlineWindow = `SELECT o.appointment_id AS appointment_id, o.confirmed_by AS confirmed_by FROM online_bookings o JOIN appointments a ON a.id = o.appointment_id WHERE a.end_utc + a.buffer_min * 60 > ?1 AND a.start_utc < ?2 AND (?3 = '' OR a.resource_id = ?3 OR EXISTS (SELECT 1 FROM appointment_holds x WHERE x.appointment_id = a.id AND x.resource_id = ?3)) AND NOT EXISTS (SELECT 1 FROM appointments s WHERE s.supersedes_id = a.id) ORDER BY o.appointment_id`
+	// SQLListReleasedOnline lists the cloud booking ids whose visit stopped
+	// holding its time (ut-docs#8692): each online booking's appointment is
+	// followed along its supersede chain (a move writes a new row) to the
+	// live row; listed when that row is cancelled or a no-show and starts in
+	// [?1, ?2). UNION, not UNION ALL, so a broken chain cannot loop. Newest
+	// visit first, at most ?3.
+	SQLListReleasedOnline = `WITH RECURSIVE chain(booking_id, id) AS (SELECT o.booking_id, o.appointment_id FROM online_bookings o WHERE o.appointment_id <> '' UNION SELECT c.booking_id, s.id FROM chain c JOIN appointments s ON s.supersedes_id = c.id) SELECT c.booking_id AS booking_id FROM chain c JOIN appointments a ON a.id = c.id WHERE a.state IN ('cancelled_by_client', 'cancelled_by_shop', 'no_show') AND a.start_utc >= ?1 AND a.start_utc < ?2 AND NOT EXISTS (SELECT 1 FROM appointments s WHERE s.supersedes_id = a.id) ORDER BY a.start_utc DESC, c.booking_id LIMIT ?3`
+	SQLListOnlineWindow   = `SELECT o.appointment_id AS appointment_id, o.confirmed_by AS confirmed_by FROM online_bookings o JOIN appointments a ON a.id = o.appointment_id WHERE a.end_utc + a.buffer_min * 60 > ?1 AND a.start_utc < ?2 AND (?3 = '' OR a.resource_id = ?3 OR EXISTS (SELECT 1 FROM appointment_holds x WHERE x.appointment_id = a.id AND x.resource_id = ?3)) AND NOT EXISTS (SELECT 1 FROM appointments s WHERE s.supersedes_id = a.id) ORDER BY o.appointment_id`
 )

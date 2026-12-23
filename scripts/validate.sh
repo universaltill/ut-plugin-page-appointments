@@ -38,11 +38,13 @@ if sorted(m.get("permissions", [])) != sorted(want): errs.append(f"permissions m
 if any(str(p).startswith("net:") for p in m.get("permissions", [])): errs.append("no net:* permission")
 if sorted(m.get("views_used", [])) != ["catalog.items.v1", "sales.receipts.v1", "shop.context.v2", "users.list.v1"]: errs.append("views_used mismatch")
 if (m.get("records_forward") or {}) != {"snapshots": ["calendar"]}: errs.append("records_forward must be exactly snapshots [calendar] (design 7207)")
-# Online booking (ut-docs#8637, ADR-0270): exactly one function snapshot, no
-# client data declared (feed P carries staff data only), gated by the
-# online_booking capability and the shop's own switch, which is a bool
-# setting that is off by default. A wider declaration needs a new review.
-want_cloud = {"snapshots": [{"name": "availability", "max_bytes": 262144, "purpose": "function", "personal": ["staff"],
+# Online booking (ut-docs#8637, ADR-0270): exactly one function snapshot,
+# gated by the online_booking capability and the shop's own switch, which is
+# a bool setting that is off by default. Feed P carries staff data and, since
+# ut-docs#8692, the cloud's own booking ids of online visits cancelled on the
+# till (client_ref, ADR-0267 section 4); never a client's name or contact
+# (client is not declared). A wider declaration needs a new review.
+want_cloud = {"snapshots": [{"name": "availability", "max_bytes": 262144, "purpose": "function", "personal": ["staff", "client_ref"],
                              "requires_cap": "online_booking", "requires_setting": "online_booking_enabled"}]}
 if (m.get("cloud_records") or {}) != want_cloud: errs.append(f"cloud_records must be exactly {want_cloud}")
 settings = {s.get("key"): s for s in m.get("settings", [])}

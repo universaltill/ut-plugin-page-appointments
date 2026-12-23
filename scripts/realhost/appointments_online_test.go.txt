@@ -66,7 +66,7 @@ func TestAppointmentsRealHost_Online_8637(t *testing.T) {
 	}
 	decl, ok := block.SnapshotDecl("availability")
 	if !ok || decl.Purpose != CloudPurposeFunction || decl.RequiresCap != "online_booking" || decl.RequiresSetting != "online_booking_enabled" ||
-		len(decl.Personal) != 1 || decl.Personal[0] != CloudPersonalStaff {
+		len(decl.Personal) != 2 || decl.Personal[0] != CloudPersonalStaff || decl.Personal[1] != CloudPersonalClientRef {
 		t.Fatalf("snapshot declaration %+v", decl)
 	}
 	const seededVersion = "1.0.0"
@@ -197,6 +197,7 @@ func TestAppointmentsRealHost_Online_8637(t *testing.T) {
 			Start      time.Time `json:"start"`
 			End        time.Time `json:"end"`
 		} `json:"busy"`
+		Released []string `json:"released,omitempty"`
 	}
 	read := func(raw []byte) projection {
 		t.Helper()
@@ -263,6 +264,30 @@ func TestAppointmentsRealHost_Online_8637(t *testing.T) {
 	}
 	if page := must("ui.view.ask", map[string]any{"view": "appointments.settings", "locale": "en"}); !strings.Contains(page, "https://booking.example/"+key) {
 		t.Fatalf("no link on the settings page: %s", page)
+	}
+
+	// 4b. cancel from the till (ut-docs#8692): staff cancel the online booking
+	// on the calendar; the same action queues a new feed that lists the
+	// cloud's booking id as released and no longer says the time is busy.
+	// Before the cancel nothing is listed. The real SQL (a recursive walk of
+	// the move chain) runs on the till's own plugin database here.
+	if p := read(queued()[0].Payload); len(p.Released) != 0 || bytes.Contains(queued()[0].Payload, []byte("released")) {
+		t.Fatalf("released before any cancel: %s", queued()[0].Payload)
+	}
+	revBefore := queued()[0].Rev
+	if o := act("appointments.day", "do_cancels_"+bid, nil); strings.Contains(o, `"error"`) {
+		t.Fatalf("cancel: %s", o)
+	}
+	rows = queued()
+	if len(rows) != 1 || rows[0].Rev <= revBefore {
+		t.Fatalf("the cancel queued no new feed: %+v", rows)
+	}
+	p = read(rows[0].Payload)
+	if len(p.Released) != 1 || p.Released[0] != bid || len(p.Busy) != 0 {
+		t.Fatalf("feed after the cancel: %s", rows[0].Payload)
+	}
+	if bytes.Contains(rows[0].Payload, []byte("Alex")) {
+		t.Fatal("the feed carries the name")
 	}
 
 	// 5. a plan without online booking: the gate answers "not now" and the tick stays clean

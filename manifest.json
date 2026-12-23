@@ -86,7 +86,8 @@
         "max_bytes": 262144,
         "purpose": "function",
         "personal": [
-          "staff"
+          "staff",
+          "client_ref"
         ],
         "requires_cap": "online_booking",
         "requires_setting": "online_booking_enabled"

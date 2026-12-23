@@ -163,3 +163,25 @@ func (r *Repository) Occupied(ctx context.Context, from, to time.Time) ([]engine
 	})
 	return out, nil
 }
+
+// ReleasedOnline lists the cloud booking ids whose visit no longer holds its
+// time on the till: the live row of the appointment the booking became (a
+// move is followed to the row it became) is cancelled by the shop or the
+// client, or a no-show, and starts in [from, to). Newest visit first, at
+// most limit ids. A booking whose visit still holds, was completed or was
+// only moved is not listed; nor is a declined request (it never became a
+// visit). It is what the online feed sends as released (ut-docs#8692).
+func (r *Repository) ReleasedOnline(ctx context.Context, from, to time.Time, limit int) ([]string, error) {
+	if limit <= 0 {
+		return nil, nil
+	}
+	rows, err := query(ctx, r.db, SQLListReleasedOnline, from.Unix(), to.Unix(), limit)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, 0, len(rows))
+	for _, w := range rows {
+		out = append(out, w.str("booking_id"))
+	}
+	return out, nil
+}

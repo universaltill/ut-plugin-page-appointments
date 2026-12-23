@@ -161,3 +161,95 @@ func TestOnline_InWindowMarksOnlyThoseRows(t *testing.T) {
 		}
 	})
 }
+
+// ReleasedOnline lists the cloud's booking ids whose visit no longer holds
+// its time on the till (ut-docs#8692): cancelled by the shop or the client,
+// or a no-show. A moved visit is followed to its live row. A desk booking,
+// a live or completed visit, a declined request and a visit outside the
+// window are never listed. Newest visit first, bounded.
+func TestOnline_ReleasedListsOnlyOnlineVisitsThatStoppedHolding(t *testing.T) {
+	forEachBackend(t, func(t *testing.T, e *env) {
+		online := func(bookingID string, b store.Booking) {
+			t.Helper()
+			if err := e.repo.SaveOnlineBooking(ctx, store.OnlineBooking{BookingID: bookingID, AppointmentID: b.ID, Status: "requested",
+				ConfirmedBy: "main_till", Reply: `{"result":"accepted"}`, At: at(14, 8, 0)}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		to := func(id string, s engine.State) {
+			t.Helper()
+			if _, err := e.repo.Transition(ctx, id, engine.TransitionInput{To: s, ActorUserID: "u1", ByManager: true, Reason: "mistake"}); err != nil {
+				t.Fatalf("%s -> %s: %v", id, s, err)
+			}
+		}
+		released := func() string {
+			t.Helper()
+			got, err := e.repo.ReleasedOnline(ctx, at(13, 0, 0), at(30, 0, 0), 500)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return strings.Join(got, " ")
+		}
+		live := mustCreate(t, e, "r1", at(15, 9, 0), "Ann")
+		shop := mustCreate(t, e, "r1", at(15, 10, 0), "Bea")
+		client := mustCreate(t, e, "r1", at(16, 10, 0), "Cy")
+		moved := mustCreate(t, e, "r1", at(15, 12, 0), "Di")
+		desk := mustCreate(t, e, "r1", at(15, 13, 0), "Ed")
+		absent := mustCreate(t, e, "r1", at(14, 8, 0), "Flo")
+		old := mustCreate(t, e, "r1", at(12, 10, 0), "Gus")
+		far := mustCreate(t, e, "r1", at(31, 10, 0), "Hal")
+		online("c-live", live)
+		online("c-shop", shop)
+		online("c-client", client)
+		online("c-moved", moved)
+		online("c-absent", absent)
+		online("c-old", old)
+		online("c-far", far)
+		if err := e.repo.SaveOnlineBooking(ctx, store.OnlineBooking{BookingID: "c-declined", Status: "requested",
+			Reply: `{"result":"declined","reason":"slot_taken"}`, At: at(14, 8, 0)}); err != nil {
+			t.Fatal(err)
+		}
+		if got := released(); got != "" {
+			t.Fatalf("nothing is cancelled, yet released = %q", got)
+		}
+		to(shop.ID, engine.CancelledByShop)
+		to(client.ID, engine.CancelledByClient)
+		to(desk.ID, engine.CancelledByShop) // a desk booking: never listed
+		to(old.ID, engine.CancelledByShop)  // before the window
+		to(far.ID, engine.CancelledByShop)  // after the window
+		if got := released(); got != "c-client c-shop" {
+			t.Fatalf("released = %q, want the two cancelled online visits, newest first", got)
+		}
+		// a move releases nothing: the visit holds its new time
+		next, err := e.repo.Reschedule(ctx, moved.ID, at(16, 14, 0), "r1", "u1", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := released(); got != "c-client c-shop" {
+			t.Fatalf("after a move released = %q", got)
+		}
+		// the moved visit is then cancelled: its cloud id is listed, by the
+		// time of the row it became
+		to(next.ID, engine.CancelledByShop)
+		if got := released(); got != "c-moved c-client c-shop" {
+			t.Fatalf("after cancelling the moved visit released = %q", got)
+		}
+		// a no-show stops holding; the manager's correction holds again
+		e.clk.t = at(14, 9, 0)
+		to(absent.ID, engine.NoShow)
+		if got := released(); got != "c-moved c-client c-shop c-absent" {
+			t.Fatalf("after a no-show released = %q", got)
+		}
+		to(absent.ID, engine.CheckedIn)
+		if got := released(); got != "c-moved c-client c-shop" {
+			t.Fatalf("after the no-show was corrected released = %q", got)
+		}
+		// bounded, newest visit first
+		if got, err := e.repo.ReleasedOnline(ctx, at(13, 0, 0), at(30, 0, 0), 2); err != nil || strings.Join(got, " ") != "c-moved c-client" {
+			t.Fatalf("limit 2: %v %v", got, err)
+		}
+		if got, err := e.repo.ReleasedOnline(ctx, at(13, 0, 0), at(30, 0, 0), 0); err != nil || len(got) != 0 {
+			t.Fatalf("limit 0: %v %v", got, err)
+		}
+	})
+}

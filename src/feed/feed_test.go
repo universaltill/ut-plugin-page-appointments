@@ -57,6 +57,7 @@ type strictProjection struct {
 		Start      time.Time `json:"start"`
 		End        time.Time `json:"end"`
 	} `json:"busy"`
+	Released []string `json:"released,omitempty"`
 }
 
 func decodeStrict(t *testing.T, b []byte) strictProjection {
@@ -340,5 +341,56 @@ func TestBuildIsDeterministic(t *testing.T) {
 	_, b := build(t, in)
 	if string(a) != string(b) {
 		t.Fatalf("input order changed the snapshot:\n%s\n%s", a, b)
+	}
+}
+
+// Cancel from the till (ut-docs#8692): the feed lists the cloud's own booking
+// ids whose visit no longer holds its time. With none to list the field is
+// absent, so the bytes are what they were before the field existed; a list
+// changes the content hash, so the cancel is uploaded at once.
+func TestReleasedIdsAreListedBoundedAndHashed(t *testing.T) {
+	a, b := strings.Repeat("ab", 16), strings.Repeat("cd", 16)
+	plain, rawPlain := build(t, shop(t))
+	if strings.Contains(string(rawPlain), "released") || plain.Released != nil {
+		t.Fatalf("no released visit, yet the feed has the field: %s", rawPlain)
+	}
+	in := shop(t)
+	in.Released = []string{b, a, b, "ABCDEFABCDEFABCDEFABCDEFABCDEFAB", "desk-booking-1", "", a + "0", strings.Repeat("9", 31)}
+	p, raw := build(t, in)
+	if got := decodeStrict(t, raw).Released; len(got) != 2 || got[0] != b || got[1] != a {
+		t.Fatalf("released = %v, want the two cloud ids in the given order", got)
+	}
+	if !strings.Contains(string(raw), `"released":["`+b+`","`+a+`"]`) {
+		t.Fatalf("wire shape: %s", raw)
+	}
+	for _, leak := range []string{"secret-booking-id", "desk-booking-1", "gone", "noshow"} {
+		if strings.Contains(string(raw), leak) {
+			t.Fatalf("the feed carries a local id %q: %s", leak, raw)
+		}
+	}
+	if Hash(p) == Hash(plain) {
+		t.Fatal("a released id did not change the content hash")
+	}
+	one := shop(t)
+	one.Released = []string{a}
+	if q, _ := build(t, one); Hash(q) == Hash(p) || Hash(q) == Hash(plain) {
+		t.Fatal("another list has the same content hash")
+	}
+	// the same list at another moment is the same content
+	later := shop(t)
+	later.Released, later.Now = in.Released, in.Now.Add(time.Minute)
+	if q, _ := build(t, later); Hash(q) != Hash(p) {
+		t.Fatal("the hash depends on the moment")
+	}
+	many := shop(t)
+	for i := 0; i < MaxReleased+40; i++ {
+		many.Released = append(many.Released, fmt.Sprintf("%032x", i+1))
+	}
+	q, raw := build(t, many)
+	if len(q.Released) != MaxReleased || q.Released[0] != many.Released[0] || q.Released[MaxReleased-1] != many.Released[MaxReleased-1] {
+		t.Fatalf("%d released ids, want the first %d", len(q.Released), MaxReleased)
+	}
+	if len(raw) > MaxBytes {
+		t.Fatalf("%d bytes", len(raw))
 	}
 }

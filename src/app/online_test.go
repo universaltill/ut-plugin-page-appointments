@@ -298,10 +298,13 @@ func TestOnlineNamesMatchTheManifest(t *testing.T) {
 		t.Fatalf("cloud_records %+v", m.CloudRecords)
 	}
 	s := m.CloudRecords.Snapshots[0]
-	if s.Name != feed.Name || s.MaxBytes != feed.MaxBytes || s.Purpose != "function" || len(s.Personal) != 1 || s.Personal[0] != "staff" ||
+	if s.Name != feed.Name || s.MaxBytes != feed.MaxBytes || s.Purpose != "function" || strings.Join(s.Personal, ",") != "staff,client_ref" ||
 		s.RequiresCap != "online_booking" || s.RequiresSetting != app.SettingOnlineEnabled {
 		t.Fatalf("snapshot declaration %+v", s)
 	}
+	// client_ref (ADR-0270 section 1, ADR-0267 section 4): since ut-docs#8692
+	// the feed carries the cloud's own booking ids of released visits, ids
+	// the cloud can link to a client. The declaration must say so.
 	seen := map[string]bool{}
 	for _, st := range m.Settings {
 		switch st.Key {
@@ -381,5 +384,135 @@ func TestOnlineBookingIsMarkedOnTheCalendarPanel(t *testing.T) {
 	}
 	if page := tap(desk.ID); !strings.Contains(page, `"side_panel":true`) || strings.Contains(page, "appt.cal.booked_online") {
 		t.Fatalf("a desk booking's calendar panel is marked online: %s", page)
+	}
+}
+
+// rigClock is the rig's clock for a repository a test drives directly.
+type rigClock struct{ r *rig }
+
+func (c rigClock) Now() time.Time { return c.r.now }
+
+// Cancel from the till (ut-docs#8692). Staff cancel a visit that was booked
+// on the public page: the very next feed lists the cloud's booking id, so
+// the cloud frees the time on the page. Its content hash differs, so the
+// put is not held back as unchanged. A desk booking's cancel and a move
+// list nothing; a no-show lists the id and the manager's correction takes
+// it out again. Only the cloud's own id travels: no name, no local id.
+func TestCancelOnTheTillReleasesTheOnlineBooking(t *testing.T) {
+	r, h := onlineRig(t)
+	mgr := map[string]any{"user_id": "u1", "role": "manager"}
+	act := func(action string, form map[string]any) string {
+		t.Helper()
+		return r.send(t, "ui.action.ask", map[string]any{"view": "appointments.day", "action": action, "locale": "en", "operator": mgr, "form": form})
+	}
+	if out := r.send(t, app.BookingCreatedEvent, bookingEvent(onlineID, 10, 0)); out != `{"result":"accepted"}` {
+		t.Fatalf("reply %s", out)
+	}
+	other := "aaaa0a1b3c4d5e6f708192a3b4c5d6e7"
+	if out := r.send(t, app.BookingCreatedEvent, bookingEvent(other, 11, 0)); out != `{"result":"accepted"}` {
+		t.Fatalf("reply %s", out)
+	}
+	repo := store.New(r.db, rigClock{r}, func() string { r.n++; return fmt.Sprintf("id-%d", r.n) }, "main")
+	ctx := context.Background()
+	desk, err := repo.Create(ctx, store.NewBooking{Appointment: engine.Appointment{ResourceID: "st1",
+		Start: time.Date(2026, 1, 15, 14, 0, 0, 0, time.UTC), End: time.Date(2026, 1, 15, 14, 30, 0, 0, time.UTC),
+		Lines: []engine.Line{{SKU: "cut", Name: "Cut", Qty: 1, DurationMin: 30}}}, FirstName: "Dee", ActorUserID: "u1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.send(t, app.TickEvent, map[string]any{})
+	before := queued(t, h)
+	if len(before.Released) != 0 || strings.Contains(string(h.CloudQueue["availability"]), "released") {
+		t.Fatalf("nothing is cancelled, yet the feed lists %v", before.Released)
+	}
+	puts := h.Calls["cloud_snapshot_put"]
+
+	// a desk booking's cancel is put (the time is free) but lists nothing
+	act("do_cancels_"+strings.ReplaceAll(desk.ID, "-", "_"), nil)
+	if p := queued(t, h); h.Calls["cloud_snapshot_put"] != puts+1 || len(p.Released) != 0 {
+		t.Fatalf("desk cancel: %d puts, released %v", h.Calls["cloud_snapshot_put"]-puts, p.Released)
+	}
+	// a move lists nothing
+	moved, err := repo.Reschedule(ctx, other, time.Date(2026, 1, 15, 15, 0, 0, 0, time.UTC), "st1", "u1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.send(t, app.TickEvent, map[string]any{})
+	if p := queued(t, h); len(p.Released) != 0 {
+		t.Fatalf("a move released %v", p.Released)
+	}
+	puts = h.Calls["cloud_snapshot_put"]
+	held := feed.Hash(queued(t, h))
+
+	// the online booking is cancelled at the desk: listed in the same action
+	out := act("do_cancels_"+onlineID, nil)
+	if strings.Contains(out, `"error"`) {
+		t.Fatalf("cancel: %s", out)
+	}
+	p := queued(t, h)
+	if h.Calls["cloud_snapshot_put"] != puts+1 {
+		t.Fatalf("the cancel put the feed %d times, want once", h.Calls["cloud_snapshot_put"]-puts)
+	}
+	if len(p.Released) != 1 || p.Released[0] != onlineID {
+		t.Fatalf("released = %v, want the cancelled booking's cloud id", p.Released)
+	}
+	if feed.Hash(p) == held {
+		t.Fatal("the content hash did not change: the upload would be held back")
+	}
+	for _, b := range p.Busy {
+		if b.Start.Equal(time.Date(2026, 1, 15, 10, 0, 0, 0, time.UTC)) {
+			t.Fatalf("the cancelled time is still busy: %+v", p.Busy)
+		}
+	}
+	raw := string(h.CloudQueue["availability"])
+	for _, leak := range []string{"Alex", "Dee", desk.ID, moved.ID, other} {
+		if strings.Contains(raw, leak) {
+			t.Fatalf("the feed carries %q: %s", leak, raw)
+		}
+	}
+	// nothing new: the next tick is not put again
+	r.now = r.now.Add(15 * time.Minute)
+	r.send(t, app.TickEvent, map[string]any{})
+	if h.Calls["cloud_snapshot_put"] != puts+1 {
+		t.Fatal("an unchanged tick put the feed again")
+	}
+	// the moved visit is cancelled by the client: listed too, newest first
+	act("do_cancelc_"+strings.ReplaceAll(moved.ID, "-", "_"), nil)
+	if p := queued(t, h); len(p.Released) != 2 || p.Released[0] != other || p.Released[1] != onlineID {
+		t.Fatalf("released = %v", p.Released)
+	}
+	// past the window (two days after the visit) the ids are dropped
+	r.now = time.Date(2026, 1, 17, 15, 31, 0, 0, time.UTC)
+	r.send(t, app.TickEvent, map[string]any{})
+	if p := queued(t, h); len(p.Released) != 0 {
+		t.Fatalf("released after the window = %v", p.Released)
+	}
+}
+
+// A no-show stops holding the time, so its cloud id is listed; when a
+// manager corrects the no-show the id leaves the list (the cloud keeps the
+// booking cancelled; the till's busy time covers the visit).
+func TestNoShowReleasesAndItsCorrectionWithdraws(t *testing.T) {
+	r, h := onlineRig(t)
+	if out := r.send(t, app.BookingCreatedEvent, bookingEvent(onlineID, 10, 0)); out != `{"result":"accepted"}` {
+		t.Fatalf("reply %s", out)
+	}
+	repo := store.New(r.db, rigClock{r}, func() string { r.n++; return fmt.Sprintf("id-%d", r.n) }, "main")
+	ctx := context.Background()
+	r.now = time.Date(2026, 1, 15, 10, 40, 0, 0, time.UTC)
+	if _, err := repo.Transition(ctx, onlineID, engine.TransitionInput{To: engine.NoShow, ActorUserID: "u1", Now: r.now}); err != nil {
+		t.Fatal(err)
+	}
+	r.send(t, app.TickEvent, map[string]any{})
+	if p := queued(t, h); len(p.Released) != 1 || p.Released[0] != onlineID {
+		t.Fatalf("no-show: released = %v", p.Released)
+	}
+	if _, err := repo.Transition(ctx, onlineID, engine.TransitionInput{To: engine.CheckedIn, ActorUserID: "u1", ByManager: true, Reason: "arrived late", Now: r.now}); err != nil {
+		t.Fatal(err)
+	}
+	r.now = r.now.Add(15 * time.Minute)
+	r.send(t, app.TickEvent, map[string]any{})
+	if p := queued(t, h); len(p.Released) != 0 || len(p.Busy) != 1 {
+		t.Fatalf("corrected no-show: released = %v busy = %+v", p.Released, p.Busy)
 	}
 }
