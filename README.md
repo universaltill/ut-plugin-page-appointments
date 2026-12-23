@@ -163,8 +163,15 @@ published until ADR-0221 is accepted and the owner enables publishing.
   switching on again puts the feed even when nothing changed. And a feed
   the cloud refused is put again one hour later (`refusedRetry`), not after
   the six-hour freshness: the plugin reads the refusal with
-  `cloud_records_status`, at most once per tick after that hour. The page
-  link is the same after an off/on cycle. The cloud's cancel is final: when a manager corrects a no-show
+  `cloud_records_status`, at most once per tick after that hour. A feed
+  withdrawn behind the plugin's back (the permission revoked and granted
+  again, the plugin disabled and enabled: core dropped the queued snapshot
+  while the setting stayed on) is found the same way: an unchanged feed
+  asks whether core still holds it (`CloudHeld`, one host call per
+  trigger), and when the state is readable and has no row for the feed it
+  is put again on that trigger. One put per trigger at most; an unreadable
+  state is not "withdrawn". The page link is the same after an off/on
+  cycle. The cloud's cancel is final: when a manager corrects a no-show
   the id leaves the list, the cloud keeps its booking cancelled, and the
   till's busy time covers the visit, so the page does not offer the time.
   The till has no delete of a visit. Because these ids link to a client in

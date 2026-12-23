@@ -287,3 +287,68 @@ Feature off (ADR-0270 section 5, ut-docs#8637): while the setting is off the
 plugin forgets the content hash of its last put, so the first trigger after
 switching on again puts the feed; a feed the cloud refused is put again
 after one hour, not six.
+
+## Cancel from the till and feature off: review findings and resolution (2026-12-23)
+
+Cancel from the till (ut-docs#8692). No blocker. Findings and resolution:
+
+1. At the 500 cap the released list dropped the wrong end. It now keeps
+   upcoming visits, soonest first, then past ones, most recent first.
+2. The recursive statement started from every online booking ever stored.
+   It now starts from the cancelled or no-show rows of the window and walks
+   back along a move's chain, so its cost is bounded by the window;
+   moved-then-cancelled stays correct (store test on memdb and SQLite, with
+   30 rows of history; real-host run through the plugin DB guard). A cost
+   property has no behavioural red test.
+3. Against a cloud that does not know `released`, every upload was refused
+   for as long as a cancelled visit stayed in the window (by visit start, 48
+   hours ago to the end of the horizon, so weeks). The plugin now reads
+   `last_refusal` with `cloud_records_status`: when the last put carried the
+   list and was refused as `invalid_request`, it puts a plain feed on the
+   next trigger and holds the list back six hours before one more try.
+
+Feature off (ADR-0270 section 5, ut-docs#8637). The cloud deletes the stored
+feed when online booking is turned off (at once on the till's DELETE; by its
+own sweep when its switch or the plan is off), so "unchanged since my last
+put" no longer means "the cloud has it". Findings and resolution:
+
+4. Switching the setting off and on again left the page closed until the
+   six-hour freshness. While the setting is off the plugin now forgets the
+   content hash of its last put; the first trigger after switching on puts.
+5. A feed the cloud refused (its switch or the plan off) was retried only
+   after six hours. It is now put again one hour after the refused put.
+6. A withdrawal the plugin did not cause (the permission revoked and granted
+   again, the plugin disabled and enabled) was not noticed, because the
+   plugin's own setting stayed on. An unchanged feed now asks whether core
+   still holds it (`cloud_records_status`, one host call per trigger); a
+   readable state with no row for the feed puts it again on that trigger.
+   It cannot loop or flood: one put per trigger at most, a put core refuses
+   to queue records nothing, and an unreadable state is not "withdrawn".
+   Tests: `TestSwitchedOffAndOnAgainPutsTheFeedAtOnce`,
+   `TestARefusedFeedIsPutAgainWithinTheHour`,
+   `TestAWithdrawnFeedIsPutAgainOnTheNextTrigger`; real-host steps 4c, 4d.
+
+Accepted notes:
+
+- Other cloud replicas offer a freed time, or stop offering a closed page's
+  times, within the 15 second availability cache.
+- A shop that switches online booking off, or whose plan lapsed, sends no
+  more uploads, so a cancel made on the till after that does not reach the
+  cloud; the page is closed then, and the booking keeps its own retention.
+- A no-show shows as cancelled in the cloud.
+- There is no concurrency test against the cloud's `ApplyResult`; it is safe
+  by its status guard, read from the code.
+- When the cloud's switch or the plan was off for more than about two hours
+  the cloud's copy is gone; the page opens again when the next put is
+  accepted, at most about 1 hour 15 minutes after the feature is back (the
+  hourly retry of a refused feed), sooner on any diary change.
+- Rolling deploy of the cloud: an upload answered by a replica still on the
+  older build does not reopen a closed page; the next put that reaches a new
+  replica does.
+- A request that timed out on the till and arrives late (an upload after a
+  delete, or the reverse) can leave the page wrongly open or closed until
+  the next put or delete; core is told to drop its queued upload first and
+  never to upload while a delete is pending.
+- The help text of "Take bookings online" still describes the older rule (3
+  days, 90 days); its wording is with the legal review, not changed here.
+

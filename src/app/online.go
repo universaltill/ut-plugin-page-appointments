@@ -145,6 +145,30 @@ func (HostCloud) LastRefusal(name string) string {
 	return ""
 }
 
+// CloudHeld is the part of the channel that tells whether core still holds
+// the named snapshot (cloud_records_status has a row for it). known is
+// false when the state cannot be read. No row while the setting is on means
+// the snapshot was withdrawn behind the plugin's back (the permission was
+// revoked and granted again, the plugin was disabled and enabled): core
+// dropped it and the cloud deleted its copy (ADR-0270 section 5).
+type CloudHeld interface {
+	Held(name string) (held, known bool)
+}
+
+// Held reads from the host whether core holds the snapshot.
+func (HostCloud) Held(name string) (held, known bool) {
+	rows, err := plugin.CloudRecordsStatus()
+	if err != nil {
+		return false, false
+	}
+	for _, s := range rows {
+		if s.Name == name {
+			return true, true
+		}
+	}
+	return false, true
+}
+
 // setting reads one of the plugin's own settings from the host ("" when it
 // is unset, unreadable or there is no host).
 func (d Deps) setting(key string) string {
@@ -266,7 +290,18 @@ func publishFeed(ctx context.Context, repo *store.Repository, d Deps, now time.T
 	if err != nil {
 		return err
 	}
+	withdrawn := false
 	if last == hash {
+		// Unchanged, but does core still hold it? A feed withdrawn behind
+		// the plugin's back is put again now, not after feedFreshness. One
+		// host call per trigger with an unchanged feed; at most one put per
+		// trigger whatever the host answers.
+		if ch, ok := d.Cloud.(CloudHeld); ok {
+			held, known := ch.Held(feed.Name)
+			withdrawn = known && !held
+		}
+	}
+	if last == hash && !withdrawn {
 		at, _ := repo.Note(ctx, noteFeedPutAt)
 		if n, err := strconv.ParseInt(at, 10, 64); err == nil {
 			age := now.Sub(time.Unix(n, 0))

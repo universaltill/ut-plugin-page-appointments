@@ -312,6 +312,21 @@ func TestAppointmentsRealHost_Online_8637(t *testing.T) {
 		t.Fatalf("the held-back list flapped: %+v", rows)
 	}
 
+	// 4d. core dropped the queued snapshot behind the plugin's back (the
+	// permission revoked and granted again, the plugin disabled and enabled):
+	// the real cloud_records_status has no row for the feed, and the next
+	// tick queues the unchanged feed again.
+	if _, err := database.DB.Exec(`DELETE FROM plugin_cloud_snapshot WHERE plugin_id = ? AND name = 'availability'`, id); err != nil {
+		t.Fatal(err)
+	}
+	if rows = queued(); len(rows) != 0 {
+		t.Fatalf("setup: the snapshot row is still there: %+v", rows)
+	}
+	must(tick, map[string]any{})
+	if rows = queued(); len(rows) != 1 || len(read(rows[0].Payload).Services) != 1 {
+		t.Fatalf("a withdrawn feed was not put again on the next tick: %+v", rows)
+	}
+
 	// 5. a plan without online booking: the gate answers "not now" and the tick stays clean
 	SetCloudRecordsEnv(apptCloudEnv{plan: false})
 	act("appointments.services", "save_service", map[string]any{"sku": "cut", "duration_min": "45", "buffer_min": "5", "all_resources": true, "active": true})

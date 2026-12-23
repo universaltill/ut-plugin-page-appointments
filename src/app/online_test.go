@@ -714,3 +714,58 @@ func TestARefusedFeedIsPutAgainWithinTheHour(t *testing.T) {
 		t.Fatalf("%d puts after the freshness, want 3", puts())
 	}
 }
+
+// A withdrawal the plugin did not cause (the permission revoked and granted
+// again, the plugin disabled and enabled, the cloud's side off for a while):
+// core drops the queued snapshot and the cloud deletes its copy, while the
+// plugin's own setting stayed on. The upload state then has no row for the
+// feed, and the unchanged feed is put again on the next trigger, not after
+// the six-hour freshness. One put per trigger at most.
+func TestAWithdrawnFeedIsPutAgainOnTheNextTrigger(t *testing.T) {
+	r, h := onlineRigWith(t, app.HostCloud{})
+	puts := func() int { return h.Calls["cloud_snapshot_put"] }
+	tick := func() {
+		t.Helper()
+		r.now = r.now.Add(15 * time.Minute)
+		r.send(t, app.TickEvent, map[string]any{})
+	}
+	tick()
+	tick()
+	if puts() != 1 {
+		t.Fatalf("%d puts, want 1 (unchanged feed, still held by core)", puts())
+	}
+	delete(h.CloudQueue, "availability") // core dropped it
+	tick()
+	if puts() != 2 {
+		t.Fatalf("%d puts after the feed was withdrawn, want 2", puts())
+	}
+	tick()
+	tick()
+	if puts() != 2 {
+		t.Fatalf("flapping after the feed was put again: %d puts", puts())
+	}
+	// core refuses to queue (the gate is closed): one try per trigger, no more
+	delete(h.CloudQueue, "availability")
+	h.CloudBlocked = true
+	tick()
+	tick()
+	if puts() != 4 {
+		t.Fatalf("%d puts while core refuses to queue, want one per trigger (4)", puts())
+	}
+	h.CloudBlocked = false
+	tick()
+	tick()
+	if puts() != 5 {
+		t.Fatalf("%d puts once core queues again, want 5", puts())
+	}
+	// an upload state that cannot be read is not "withdrawn"
+	if h.Deny == nil {
+		h.Deny = map[string]bool{}
+	}
+	h.Deny["cloud_records_status"] = true
+	delete(h.CloudQueue, "availability")
+	tick()
+	if puts() != 5 {
+		t.Fatalf("an unreadable upload state caused a put: %d", puts())
+	}
+}
