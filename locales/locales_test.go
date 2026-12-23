@@ -104,13 +104,20 @@ func TestOnlineEnabledHelpSaysWhatIsSent_G2(t *testing.T) {
 		"up to 3 days",
 		"Paused",
 		"deleted after 90 days",
+		// independent pass 2026-12-23: Off still answers a booking that
+		// arrives, a cancel made while Off does not reach the page, Paused
+		// follows on the next tick, and backups outlive the 90 days
+		"it still answers each booking that arrives from the page",
+		"A booking you cancel while this is off stays booked on the page",
+		"within about 15 minutes",
+		"backup copies expire later",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("online enabled help lacks %q: %s", want, got)
 		}
 	}
 	// No claim the product does not keep, and none ADR-0270 G2 forbids.
-	for _, not := range []string{"Off: nothing is sent and the page takes no bookings", "no personal data", "sealed", "secure", "private", "compliant", "anonymous"} {
+	for _, not := range []string{"Off: nothing is sent and the page takes no bookings", "sends nothing more", "no personal data", "sealed", "secure", "private", "compliant", "anonymous"} {
 		if strings.Contains(strings.ToLower(got), strings.ToLower(not)) {
 			t.Errorf("online enabled help must not say %q: %s", not, got)
 		}
@@ -122,7 +129,8 @@ func TestOnlineEnabledHelpSaysWhatIsSent_G2(t *testing.T) {
 // The help says so, so the shop knows it has to.
 func TestOnlineModeHelpSaysCancelSendsNoMessage_8692(t *testing.T) {
 	got := Lookup("en", "appointments.setting.online_mode.help")
-	for _, want := range []string{"frees the time on your booking page", "no message is sent to the person who booked"} {
+	for _, want := range []string{"frees the time on your booking page", "no message is sent to the person who booked",
+		"this till does not hold their phone number or email"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("online mode help lacks %q: %s", want, got)
 		}
