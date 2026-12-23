@@ -252,11 +252,49 @@ review, not a statement that the text is compliant.
 
 ## Tests
 
-filled by the lead from the Tester run
+Combined Tester run, 2026-12-23 (a fresh Opus agent, not the developer), at commit `cecf209`:
+
+- `scripts/verify.sh`: pass (engine coverage 95.8%, money 100%; store tests on real SQLite).
+- `scripts/realhost.sh` against a throwaway till worktree of the core booking branch:
+  `TestAppointmentsRealHost_7208`, `_7115`, `_Online_8637` (with the cancel and
+  released-list steps) and the seven `TestApptEvidence_*` tests: pass.
+- No tracked file changed by the run.
+
+After `cecf209` the developers re-ran `scripts/verify.sh` and the real-host
+`TestAppointmentsRealHost_Online_8637` on each later commit up to `90042d7`
+(steps 4c older-cloud fallback and 4d withdrawn feed added): pass. Those later
+commits were not re-run by the Tester.
+
+Real-till proof, 2026-12-23: a devplugins till built from the core booking
+branch, with this plugin installed signed from a debug cloud, uploaded its
+availability; two bookings made on the public page arrived on the till
+calendar, were confirmed automatically, and showed as booked online. That
+run was before the cancel and feature-off commits.
+
+Red test first: each behaviour change in this release has its failing test
+named in its commit message or in the sections below. One exception is
+recorded: the bounded recursive statement (cost property) has no behavioural
+red; its correctness test covers it.
 
 ## Independent review
 
-filled by the lead from the Reviewer run
+Independent reviews, 2026-12-23, each by a fresh Opus agent that did not write the code:
+
+- The combined booking review (cloud, plugin, infra): no blocker. Plugin
+  notes left open: the online slot rules reuse the staff channel's rules, and
+  the lead time is clamped to 20160 minutes.
+- The cancel from the till: no blocker; findings and resolution in the next
+  section.
+- Feature off (ADR-0270 section 5): one blocker on the cloud side (fixed
+  there); plugin finding: recovery after a withdrawal the plugin did not cause
+  took up to six hours, fixed in `90042d7`.
+- Re-review of those fixes: no blocker; the plugin change was checked for
+  loops and floods and found safe.
+- Legal (ADR-0270 gate G2): approved with text changes, see above.
+
+Found in the real-till proof and fixed before this record: the calendar panel
+did not say a visit was booked online (`e978213`); the navigation used the
+wrong manager check (`c9fd33f`).
 
 ## Review of the cancel from the till (ut-docs#8692)
 
