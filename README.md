@@ -126,7 +126,9 @@ published until ADR-0221 is accepted and the owner enables publishing.
   is put after every change and on the 15-minute tick, only when its content
   changed or six hours passed. A booking made on the public page arrives as
   the event `<plugin id>.booking.created` (`src/online`): a request is
-  booked only when the time is still free by the till's own rules, else
+  booked and confirmed automatically when the time is still free by the
+  till's own rules (no staff Accept; staff cancel it on the calendar like
+  any booking; owner decision 2026-12-23), else
   answered `declined` (`slot_taken`, `unknown_service`, `expired`); a
   booking the cloud already confirmed (mode "Confirm at once") is always
   stored, and flagged with the bookings it overlaps. The visit is written

@@ -611,7 +611,7 @@
   "appointments.setting.online_enabled.label": "Take bookings online",
   "appointments.setting.online_enabled.help": "On: this till sends your booking page what it needs to offer times: your services and prices, the people who serve as named on the calendar, their working hours and when they are busy. The name of a person who booked is never sent. Needs a plan with online booking and the main till. Off: nothing is sent and the page takes no bookings.",
   "appointments.setting.online_mode.label": "When someone books online",
-  "appointments.setting.online_mode.help": "Ask this till first: a time is booked only if it is still free here. Confirm at once: the person is told it is booked straight away, which can rarely double-book when this till is offline. Paused: the page takes no bookings.",
+  "appointments.setting.online_mode.help": "Ask this till first: when the time is still free here it is booked and confirmed automatically. Nobody has to accept it, and you can cancel it on the calendar like any other booking. Confirm at once: the person is told it is booked straight away, which can rarely double-book when this till is offline. Paused: the page takes no bookings.",
   "appointments.setting.online_mode.opt.request": "Ask this till first",
   "appointments.setting.online_mode.opt.instant": "Confirm at once",
   "appointments.setting.online_mode.opt.pause": "Paused",

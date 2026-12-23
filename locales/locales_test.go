@@ -75,3 +75,15 @@ func TestReceiptsDeniedNamesPluginConsent_7267(t *testing.T) {
 		t.Fatalf("receipts_denied still blames the sign-in: %q", got)
 	}
 }
+
+// ut-docs#8637, owner decision 2026-12-23: an online booking for a free time
+// is confirmed automatically, nobody presses Accept, and staff can cancel it.
+// The setting's help says so.
+func TestOnlineModeHelpSaysConfirmedAutomatically_8637(t *testing.T) {
+	got := Lookup("en", "appointments.setting.online_mode.help")
+	for _, want := range []string{"confirmed automatically", "Nobody has to accept it", "cancel it on the calendar"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("online mode help lacks %q: %s", want, got)
+		}
+	}
+}
