@@ -2,7 +2,10 @@ package store
 
 import (
 	"context"
+	"sort"
 	"time"
+
+	"github.com/universaltill/ut-plugin-page-appointments/src/engine"
 )
 
 // OnlineBooking is one booking id the cloud sent and the answer the till
@@ -107,4 +110,41 @@ func (r *Repository) SaveNote(ctx context.Context, key, value string) error {
 	defer r.mu.Unlock()
 	_, err := r.db.Exec(ctx, SQLUpsertSetting, notePrefix+key, value)
 	return err
+}
+
+// occupiedWindow is the span of one read of Occupied. A busy shop books a
+// few hundred rows in two weeks, far under the host's 1 MiB result cap.
+const occupiedWindow = 14 * 24 * time.Hour
+
+// Occupied lists the current appointments whose hold meets [from, to), with
+// their holds and without their lines, ordered by start then id. It is the
+// long-range read of the online feed (60 to 180 days): the range is read in
+// windows of occupiedWindow so that no single result nears the host's
+// result cap, and a row that meets two windows is returned once.
+func (r *Repository) Occupied(ctx context.Context, from, to time.Time) ([]engine.Appointment, error) {
+	var out []engine.Appointment
+	seen := map[string]bool{}
+	for at := from; at.Before(to); at = at.Add(occupiedWindow) {
+		end := at.Add(occupiedWindow)
+		if end.After(to) {
+			end = to
+		}
+		bs, err := r.listCurrent(ctx, at, end, "")
+		if err != nil {
+			return nil, err
+		}
+		for _, b := range bs {
+			if !seen[b.ID] {
+				seen[b.ID] = true
+				out = append(out, b.Appointment)
+			}
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if !out[i].Start.Equal(out[j].Start) {
+			return out[i].Start.Before(out[j].Start)
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out, nil
 }

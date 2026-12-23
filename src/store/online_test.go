@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/universaltill/ut-plugin-page-appointments/src/engine"
 	"github.com/universaltill/ut-plugin-page-appointments/src/store"
 )
 
@@ -84,6 +85,50 @@ func TestOnline_NotesRoundTripBesideSettings(t *testing.T) {
 		}
 		if v, _ := e.repo.Note(ctx, "feed_hash"); v != "def" {
 			t.Fatalf("saving the settings lost the note: %q", v)
+		}
+	})
+}
+
+// Occupied reads what holds time over a long range (the online feed looks
+// 60 to 180 days ahead) in windows, so no single result nears the host's
+// 1 MiB cap; every row comes back once, without its lines.
+func TestOccupied_LongRangeInWindowsEachRowOnce(t *testing.T) {
+	forEachBackendWith(t, capped(6000), func(t *testing.T, e *env) {
+		var want []string
+		for d := 0; d < 60; d += 2 { // 30 bookings over two months; one result of all of them is over the cap
+			b, err := e.repo.Create(ctx, store.NewBooking{Appointment: draft("r1", at(15+d, 10, 0), 30, 10), FirstName: "Ann", ActorUserID: "u1"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			want = append(want, b.ID)
+		}
+		// a cancelled one holds nothing but is still a current row
+		if _, err := e.repo.Transition(ctx, want[0], engine.TransitionInput{To: engine.CancelledByShop, ActorUserID: "u1"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.repo.Current(ctx, at(14, 0, 0), at(14+90, 0, 0), ""); err == nil {
+			t.Fatal("the test's cap is too high to prove anything: one read of the whole range fitted")
+		}
+		got, err := e.repo.Occupied(ctx, at(14, 0, 0), at(14+90, 0, 0))
+		if err != nil {
+			t.Fatalf("Occupied over 90 days: %v", err)
+		}
+		if len(got) != len(want) {
+			t.Fatalf("%d rows, want %d", len(got), len(want))
+		}
+		seen := map[string]bool{}
+		for i, a := range got {
+			if seen[a.ID] || len(a.Lines) != 0 || (i > 0 && a.Start.Before(got[i-1].Start)) {
+				t.Fatalf("row %d: %+v", i, a)
+			}
+			seen[a.ID] = true
+		}
+		if got[0].State != engine.CancelledByShop || got[1].BufferMin != 10 {
+			t.Fatalf("rows: %+v %+v", got[0], got[1])
+		}
+		// a booking that crosses a window edge is listed once
+		if again, _ := e.repo.Occupied(ctx, at(15, 10, 15), at(15, 10, 20)); len(again) != 1 {
+			t.Fatalf("narrow range: %+v", again)
 		}
 	})
 }

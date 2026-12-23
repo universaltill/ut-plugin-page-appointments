@@ -139,17 +139,16 @@ func publishFeed(ctx context.Context, repo *store.Repository, d Deps, now time.T
 	for _, s := range svcs {
 		in.Services = append(in.Services, feed.Service{Service: s.Service, Name: s.Name, PriceMinor: s.Price.Minor()})
 	}
-	horizon := in.HorizonDays
-	if horizon <= 0 || horizon > feed.MaxHorizon {
-		horizon = feed.MaxHorizon
+	horizon := in.HorizonDays // what the feed may describe at most
+	if horizon <= 0 {
+		horizon = feed.DefaultHorizon
 	}
+	horizon = min(horizon, feed.MaxHorizon)
 	from, to := now.Add(-48*time.Hour), now.Add(time.Duration(horizon+3)*24*time.Hour)
-	bks, err := repo.Current(ctx, from, to, "")
-	if err != nil {
+	// read in windows: two months of a busy shop in one result would pass
+	// the host's result cap
+	if in.Existing, err = repo.Occupied(ctx, from, to); err != nil {
 		return err
-	}
-	for _, b := range bks {
-		in.Existing = append(in.Existing, b.Appointment)
 	}
 	if in.Blocks, err = repo.Blocks(ctx, from, to); err != nil {
 		return err
