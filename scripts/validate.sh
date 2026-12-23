@@ -5,7 +5,9 @@
 # net:* permission, the db block points at shipped migrations, the schedule
 # and published event names carry the plugin id, every entry label and the
 # retention reason are keys of locales/en.json, and the migrations are
-# numbered 1..N. The till itself re-validates all of it at install; the
+# numbered 1..N; the online booking declarations (ut-docs#8637): the one
+# cloud_records snapshot, its switch setting and the two cloud event hooks.
+# The till itself re-validates all of it at install; the
 # real-host test (scripts/realhost.sh) runs that validator.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -24,18 +26,32 @@ if m.get("runtime") == "wasm":
     if not ep.endswith(".wasm"): errs.append("wasm runtime needs a .wasm entrypoint")
     elif not os.path.isfile(ep): errs.append(f"module not found: {ep} (run scripts/build.sh)")
 if m.get("device_arch") != "any": errs.append("device_arch must be 'any'")
-# min_pos_version: the first till with time_grid, month_grid, resize_action and
-# customers_names (universal-till v0.43.0, review S14); core compares parts
-# numerically.
+# min_pos_version: a till after universal-till v0.44.6, the last release
+# without the snapshot upload and the plugin event directive online booking
+# needs (ut-docs#8637); core compares parts numerically.
 mpv = m.get("min_pos_version", "")
-if not re.match(r'^\d+\.\d+\.\d+$', mpv) or tuple(int(x) for x in mpv.split(".")) < (0, 43, 0):
-    errs.append("min_pos_version must be a version >= 0.43.0 (the till parts this plugin draws)")
+if not re.match(r'^\d+\.\d+\.\d+$', mpv) or tuple(int(x) for x in mpv.split(".")) < (0, 44, 7):
+    errs.append("min_pos_version must be a version >= 0.44.7 (cloud snapshot upload and plugin event directive)")
 if m.get("canonical_type") != "page": errs.append("canonical_type must be 'page'")
-want = ["events:receive", "ui:page", "db:own", "schedule", "view:sales", "view:inventory", "view:shop", "view:users", "records:sync", "customers:pick"]  # view:users: sign-in links (0.5.0+); customers:pick: booking customers (0.5.0+)
+want = ["events:receive", "ui:page", "db:own", "schedule", "view:sales", "view:inventory", "view:shop", "view:users", "records:sync", "customers:pick", "cloud:records", "cloud:directive"]  # view:users: sign-in links (0.5.0+); customers:pick: booking customers (0.5.0+); cloud:*: online booking (0.6.0+)
 if sorted(m.get("permissions", [])) != sorted(want): errs.append(f"permissions must be exactly {want}")
 if any(str(p).startswith("net:") for p in m.get("permissions", [])): errs.append("no net:* permission")
 if sorted(m.get("views_used", [])) != ["catalog.items.v1", "sales.receipts.v1", "shop.context.v2", "users.list.v1"]: errs.append("views_used mismatch")
 if (m.get("records_forward") or {}) != {"snapshots": ["calendar"]}: errs.append("records_forward must be exactly snapshots [calendar] (design 7207)")
+# Online booking (ut-docs#8637, ADR-0270): exactly one function snapshot, no
+# client data declared (feed P carries staff data only), gated by the
+# online_booking capability and the shop's own switch, which is a bool
+# setting that is off by default. A wider declaration needs a new review.
+want_cloud = {"snapshots": [{"name": "availability", "max_bytes": 262144, "purpose": "function", "personal": ["staff"],
+                             "requires_cap": "online_booking", "requires_setting": "online_booking_enabled"}]}
+if (m.get("cloud_records") or {}) != want_cloud: errs.append(f"cloud_records must be exactly {want_cloud}")
+settings = {s.get("key"): s for s in m.get("settings", [])}
+if sorted(settings) != ["online_booking_enabled", "online_booking_mode"]: errs.append("settings must be exactly online_booking_enabled and online_booking_mode")
+sw = settings.get("online_booking_enabled") or {}
+if sw.get("type") != "bool" or sw.get("default_value") is not False: errs.append("online_booking_enabled must be a bool setting, off by default")
+mode = settings.get("online_booking_mode") or {}
+if mode.get("type") != "choice" or mode.get("default_value") != "request" or [o.get("value") for o in mode.get("options", [])] != ["request", "instant", "pause"]:
+    errs.append("online_booking_mode must be a choice of request (default), instant, pause")
 pid = m.get("id", "")
 for s in m.get("schedules", []):
     if not s.get("event", "").startswith(pid + "."): errs.append("schedule event must start with the plugin id")
@@ -47,11 +63,16 @@ ret = m.get("retention") or {}
 if not isinstance(ret.get("keep_years"), int) or ret["keep_years"] < 0: errs.append("retention.keep_years must be an int >= 0")
 en = json.load(open("locales/en.json"))
 if ret.get("reason_key") not in en: errs.append("retention.reason_key is not a key of locales/en.json")
+for st in m.get("settings", []):
+    for key in [st.get("label"), st.get("help")] + [o.get("label") for o in st.get("options", [])]:
+        if key not in en: errs.append(f"setting {st.get('key')}: {key!r} is not a key of locales/en.json")
 for e in m.get("entries", []):
     if e.get("label") not in en: errs.append(f"entry {e.get('key')}: label {e.get('label')!r} is not a key of locales/en.json")
     if e.get("type") == "page" and not str(e.get("route", "")).startswith("/plugin/"): errs.append(f"page {e.get('key')}: route must start with /plugin/")
 hooks = {h.get("event") for h in m.get("hooks", [])}
 if not {"ui.view.ask", "ui.action.ask", "sale.completed"} <= hooks: errs.append("hooks must include ui.view.ask, ui.action.ask and sale.completed (checkout handoff, ut-docs#7115)")
+for name in ("booking.created", "online.page"):
+    if pid + "." + name not in hooks: errs.append(f"hooks must include {pid}.{name} (online booking, ut-docs#8637)")
 if "customer.erased" not in hooks: errs.append("hooks must include customer.erased (booking customers lose their link on erasure, 0.9.0+)")
 page_views = {e.get("view") for e in m.get("entries", []) if e.get("type") == "page"}
 for e in m.get("entries", []):

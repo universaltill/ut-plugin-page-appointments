@@ -1,0 +1,336 @@
+//go:build !wasip1
+
+package app_test
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/universaltill/universal-till/sdk/plugin"
+
+	"github.com/universaltill/ut-plugin-page-appointments/src/app"
+	"github.com/universaltill/ut-plugin-page-appointments/src/engine"
+	"github.com/universaltill/ut-plugin-page-appointments/src/feed"
+	"github.com/universaltill/ut-plugin-page-appointments/src/store"
+)
+
+// onlineRig is a main till with the cloud records channel declared as the
+// manifest declares it and online booking switched on by a manager.
+func onlineRig(t *testing.T) (*rig, *plugin.FakeHost) {
+	t.Helper()
+	h := plugin.NewFakeHost()
+	h.SnapshotCollections = []string{"calendar"}
+	h.CloudSnapshotMax = map[string]int{"availability": 262144}
+	h.Settings["online_booking_enabled"] = "true"
+	plugin.UseFakeHost(t, h)
+	r := &rig{db: newRig(t).db, now: time.Date(2026, 1, 14, 9, 0, 0, 0, time.UTC)}
+	r.h = app.Handlers(app.Deps{DB: r.db, Catalogue: cat{}, Receipts: rec{}, Pub: &pub{}, Records: app.HostRecords{},
+		Cloud: app.HostCloud{}, Setting: plugin.SettingsGet,
+		IDs: func() string { r.n++; return fmt.Sprintf("id-%d", r.n) }})
+	repo := store.New(r.db, nil, nil, "main")
+	ctx := context.Background()
+	hours := map[time.Weekday][]engine.Window{}
+	for d := time.Monday; d <= time.Friday; d++ {
+		hours[d] = []engine.Window{{StartMin: 9 * 60, EndMin: 17 * 60}}
+	}
+	if err := repo.SaveResource(ctx, store.ResourceRecord{Resource: engine.Resource{ID: "st1", Kind: "staff", Active: true}, DisplayName: "Ana"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.SetWorkingHours(ctx, "st1", hours); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.SaveService(ctx, engine.Service{SKU: "cut", DurationMin: 30, All: true, Active: true}); err != nil {
+		t.Fatal(err)
+	}
+	return r, h
+}
+
+func queued(t *testing.T, h *plugin.FakeHost) feed.Projection {
+	t.Helper()
+	raw, ok := h.CloudQueue["availability"]
+	if !ok {
+		t.Fatal("no availability snapshot was put")
+	}
+	dec := json.NewDecoder(strings.NewReader(string(raw)))
+	dec.DisallowUnknownFields()
+	var p feed.Projection
+	if err := dec.Decode(&p); err != nil {
+		t.Fatalf("snapshot: %v\n%s", err, raw)
+	}
+	return p
+}
+
+const onlineID = "9f2c0a1b3c4d5e6f708192a3b4c5d6e7"
+
+func bookingEvent(id string, h, m int, edit ...func(map[string]any)) map[string]any {
+	s := time.Date(2026, 1, 15, h, m, 0, 0, time.UTC)
+	p := map[string]any{"v": 1, "booking_id": id, "cloud_seq": 3, "status": "requested", "confirmed_by": "",
+		"sku": "cut", "resource_id": "st1", "starts_at": s.Format(time.RFC3339), "ends_at": s.Add(30 * time.Minute).Format(time.RFC3339),
+		"first_name": "Alex", "price_minor": 2500, "currency": "GBP", "created_at": "2026-01-14T08:59:00Z", "expires_at": "2026-01-14T11:00:00Z"}
+	for _, f := range edit {
+		f(p)
+	}
+	return p
+}
+
+// The tick puts feed P once, then only when the content changes or six
+// hours have passed (the cloud takes at most 12 uploads an hour).
+func TestTickPutsTheFeedOnChangeAndEverySixHours(t *testing.T) {
+	r, h := onlineRig(t)
+	r.send(t, app.TickEvent, map[string]any{})
+	p := queued(t, h)
+	if p.Timezone != "Europe/London" || p.EngineVersion != app.Version || p.Policy.Mode != "request" ||
+		len(p.Resources) != 1 || p.Resources[0].Label != "Ana" || len(p.Services) != 1 || p.Services[0].Name != "Cut" ||
+		p.Services[0].PriceMinor != 2500 || len(p.Hours) != 5 || !p.AsOf.Equal(r.now) {
+		t.Fatalf("feed: %+v", p)
+	}
+	if h.Calls["cloud_snapshot_put"] != 1 {
+		t.Fatalf("%d puts", h.Calls["cloud_snapshot_put"])
+	}
+	for i := 0; i < 8; i++ { // two quiet hours: nothing changed, nothing sent
+		r.now = r.now.Add(15 * time.Minute)
+		r.send(t, app.TickEvent, map[string]any{})
+	}
+	if h.Calls["cloud_snapshot_put"] != 1 {
+		t.Fatalf("an unchanged tick put the feed again (%d puts)", h.Calls["cloud_snapshot_put"])
+	}
+	r.now = r.now.Add(4*time.Hour + time.Minute) // six hours since the put: freshness
+	r.send(t, app.TickEvent, map[string]any{})
+	if h.Calls["cloud_snapshot_put"] != 2 || !queued(t, h).AsOf.Equal(r.now) {
+		t.Fatalf("no freshness put after six hours (%d puts)", h.Calls["cloud_snapshot_put"])
+	}
+	// a desk change is put at once
+	out := r.send(t, "ui.action.ask", map[string]any{"view": "appointments.settings", "action": "save_settings", "locale": "en",
+		"operator": map[string]any{"user_id": "u1", "role": "manager"},
+		"form": map[string]any{"slot_step_min": "30", "no_show_grace_min": "15", "late_cancel_hours": "24", "overrun_min": "5",
+			"retention_days": "90", "shop_zone": "Europe/London", "currency": "GBP"}})
+	if strings.Contains(out, "error") {
+		t.Fatalf("save: %s", out)
+	}
+	if h.Calls["cloud_snapshot_put"] != 3 || queued(t, h).Policy.StepMin != 30 {
+		t.Fatalf("the changed step was not put (%d puts, %+v)", h.Calls["cloud_snapshot_put"], queued(t, h).Policy)
+	}
+}
+
+// Off (the default), a closed gate, a replica: nothing is queued and nothing
+// fails; a closed gate is tried again on the next tick.
+func TestFeedStaysHomeUnlessTheShopSwitchedItOn(t *testing.T) {
+	r, h := onlineRig(t)
+	delete(h.Settings, "online_booking_enabled") // never set: off
+	r.send(t, app.TickEvent, map[string]any{})
+	h.Settings["online_booking_enabled"] = "false"
+	r.send(t, app.TickEvent, map[string]any{})
+	if h.Calls["cloud_snapshot_put"] != 0 || len(h.CloudQueue) != 0 {
+		t.Fatalf("the feed left the till while off: %d puts", h.Calls["cloud_snapshot_put"])
+	}
+	h.Settings["online_booking_enabled"] = "true"
+	h.CloudBlocked = true // plan or first-party gate says no
+	r.send(t, app.TickEvent, map[string]any{})
+	if len(h.CloudQueue) != 0 {
+		t.Fatal("queued through a closed gate")
+	}
+	h.CloudBlocked = false
+	r.now = r.now.Add(15 * time.Minute)
+	r.send(t, app.TickEvent, map[string]any{})
+	if len(h.CloudQueue) != 1 {
+		t.Fatal("the gate opened and the next tick did not put")
+	}
+	// the mode setting reaches the policy
+	h.Settings["online_booking_mode"] = "pause"
+	r.now = r.now.Add(15 * time.Minute)
+	r.send(t, app.TickEvent, map[string]any{})
+	if queued(t, h).Policy.Mode != "pause" {
+		t.Fatalf("mode: %+v", queued(t, h).Policy)
+	}
+}
+
+func TestFeedErrorsNeverBlockTheDesk(t *testing.T) {
+	r, h := onlineRig(t)
+	h.Deny["cloud_snapshot_put"] = true // an older install without the grant
+	out := r.send(t, "ui.action.ask", map[string]any{"view": "appointments.day", "action": "queue_add", "locale": "en",
+		"form": map[string]any{"first_name": "Sam", "service": "cut", "staff": "any"}})
+	if !strings.Contains(out, "Sam added to the queue") {
+		t.Fatalf("action failed with the cloud channel denied: %s", out)
+	}
+}
+
+// The booking event books the visit, answers per the contract, shows on the
+// till's calendar, and the feed then says the time is busy.
+func TestBookingEventBooksAnswersAndRefreshesTheFeed(t *testing.T) {
+	r, h := onlineRig(t)
+	out := r.send(t, app.BookingCreatedEvent, bookingEvent(onlineID, 10, 0))
+	if out != `{"result":"accepted"}` {
+		t.Fatalf("reply %s", out)
+	}
+	p := queued(t, h)
+	if len(p.Busy) != 1 || !p.Busy[0].Start.Equal(time.Date(2026, 1, 15, 10, 0, 0, 0, time.UTC)) || p.Busy[0].ResourceID != "st1" {
+		t.Fatalf("the booked time is not busy in the feed: %+v", p.Busy)
+	}
+	if strings.Contains(string(h.CloudQueue["availability"]), "Alex") || strings.Contains(string(h.CloudQueue["availability"]), onlineID) {
+		t.Fatal("the feed carries the client's name or the booking id")
+	}
+	// it is on the till's calendar like a desk booking
+	cal := r.send(t, "ui.view.ask", map[string]any{"view": "appointments.day", "locale": "en", "params": map[string]string{"date": "2026-01-15"},
+		"operator": map[string]any{"user_id": "u1", "role": "manager"}})
+	if !strings.Contains(cal, "Alex") {
+		t.Fatalf("the online booking is not on the calendar: %s", cal)
+	}
+	if _, ok := h.Snapshots["calendar"]; !ok {
+		t.Fatal("the replica snapshot was not refreshed")
+	}
+	// redelivery: the same answer, still one booking
+	if again := r.send(t, app.BookingCreatedEvent, bookingEvent(onlineID, 10, 0)); again != out {
+		t.Fatalf("redelivery answered %s", again)
+	}
+	repo := store.New(r.db, nil, nil, "main")
+	bs, _ := repo.Current(context.Background(), time.Date(2026, 1, 15, 0, 0, 0, 0, time.UTC), time.Date(2026, 1, 16, 0, 0, 0, 0, time.UTC), "")
+	if len(bs) != 1 || bs[0].ID != onlineID {
+		t.Fatalf("bookings: %+v", bs)
+	}
+	// a second client for the same time is refused per the contract
+	other := "aaaa0a1b3c4d5e6f708192a3b4c5d6e7"
+	if got := r.send(t, app.BookingCreatedEvent, bookingEvent(other, 10, 15)); got != `{"result":"declined","reason":"slot_taken"}` {
+		t.Fatalf("second booking: %s", got)
+	}
+}
+
+func TestBookingEventOnAReplicaOrMalformedIsAnError(t *testing.T) {
+	r, h := onlineRig(t)
+	send := func(payload any) error {
+		pl, _ := json.Marshal(payload)
+		ev, _ := json.Marshal(map[string]any{"id": "e1", "type": app.BookingCreatedEvent, "timestamp": r.now.Format(time.RFC3339), "payload": json.RawMessage(pl)})
+		_, err := plugin.Dispatch(r.h, ev, "")
+		return err
+	}
+	if err := send(map[string]any{"v": 9}); err == nil {
+		t.Fatal("a payload of another version was answered")
+	}
+	h.Replica = true
+	if err := send(bookingEvent(onlineID, 10, 0)); err == nil {
+		t.Fatal("a replica applied a booking")
+	}
+	repo := store.New(r.db, nil, nil, "main")
+	if _, err := repo.Get(context.Background(), onlineID); err == nil {
+		t.Fatal("the replica stored the booking")
+	}
+}
+
+// The cloud tells the till the shop's public page; the Settings section
+// shows it as text to copy. Only an https link is ever shown.
+func TestOnlinePageLinkIsStoredAndShown(t *testing.T) {
+	r, _ := onlineRig(t)
+	settings := func() string {
+		return r.send(t, "ui.view.ask", map[string]any{"view": "appointments.settings", "locale": "en",
+			"operator": map[string]any{"user_id": "u1", "role": "manager"}})
+	}
+	if strings.Contains(settings(), "booking.universaltill.com") {
+		t.Fatal("a link before the cloud sent one")
+	}
+	key := strings.Repeat("ab", 16)
+	out := r.send(t, app.OnlinePageEvent, map[string]any{"v": 1, "public_key": key, "url": "https://booking.universaltill.com/" + key})
+	if out != `{"result":"ok"}` {
+		t.Fatalf("reply %s", out)
+	}
+	if page := settings(); !strings.Contains(page, "https://booking.universaltill.com/"+key) {
+		t.Fatalf("the link is not on the settings page: %s", page)
+	}
+	// an empty url (no public host configured) shows nothing
+	r.send(t, app.OnlinePageEvent, map[string]any{"v": 1, "public_key": key, "url": ""})
+	if strings.Contains(settings(), "booking.universaltill.com") {
+		t.Fatal("the link stayed after the cloud withdrew it")
+	}
+	for _, bad := range []string{"javascript:alert(1)", "http://booking.universaltill.com/x", "https://user:pw@evil.example/x", "https://a b/x"} {
+		r.send(t, app.OnlinePageEvent, map[string]any{"v": 1, "public_key": key, "url": bad})
+		if page := settings(); strings.Contains(page, "javascript") || strings.Contains(page, "evil") || strings.Contains(page, "http://") || strings.Contains(page, "a b/x") {
+			t.Fatalf("%q reached the settings page: %s", bad, page)
+		}
+	}
+}
+
+// The names and bounds the code uses are the ones the signed manifest
+// declares (contract of 2026-12-23, section A).
+func TestOnlineNamesMatchTheManifest(t *testing.T) {
+	b, err := os.ReadFile("../../manifest.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m struct {
+		Version      string   `json:"version"`
+		Permissions  []string `json:"permissions"`
+		CloudRecords struct {
+			Snapshots []struct {
+				Name            string   `json:"name"`
+				MaxBytes        int      `json:"max_bytes"`
+				Purpose         string   `json:"purpose"`
+				Personal        []string `json:"personal"`
+				RequiresCap     string   `json:"requires_cap"`
+				RequiresSetting string   `json:"requires_setting"`
+			} `json:"snapshots"`
+		} `json:"cloud_records"`
+		Settings []struct {
+			Key     string `json:"key"`
+			Type    string `json:"type"`
+			Default any    `json:"default_value"`
+			Options []struct {
+				Value string `json:"value"`
+			} `json:"options"`
+		} `json:"settings"`
+		Hooks []struct {
+			Event string `json:"event"`
+		} `json:"hooks"`
+	}
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatal(err)
+	}
+	if m.Version != app.Version {
+		t.Fatalf("manifest version %s, the feed says %s", m.Version, app.Version)
+	}
+	perms := strings.Join(m.Permissions, " ")
+	if !strings.Contains(perms, "cloud:records") || !strings.Contains(perms, "cloud:directive") {
+		t.Fatalf("permissions %v", m.Permissions)
+	}
+	if len(m.CloudRecords.Snapshots) != 1 {
+		t.Fatalf("cloud_records %+v", m.CloudRecords)
+	}
+	s := m.CloudRecords.Snapshots[0]
+	if s.Name != feed.Name || s.MaxBytes != feed.MaxBytes || s.Purpose != "function" || len(s.Personal) != 1 || s.Personal[0] != "staff" ||
+		s.RequiresCap != "online_booking" || s.RequiresSetting != app.SettingOnlineEnabled {
+		t.Fatalf("snapshot declaration %+v", s)
+	}
+	seen := map[string]bool{}
+	for _, st := range m.Settings {
+		switch st.Key {
+		case app.SettingOnlineEnabled:
+			if st.Type != "bool" || st.Default != false {
+				t.Fatalf("the online switch must be a bool, off by default: %+v", st)
+			}
+		case app.SettingOnlineMode:
+			var vals []string
+			for _, o := range st.Options {
+				vals = append(vals, o.Value)
+			}
+			if st.Type != "choice" || st.Default != "request" || strings.Join(vals, ",") != "request,instant,pause" {
+				t.Fatalf("mode setting %+v", st)
+			}
+		}
+		seen[st.Key] = true
+	}
+	if !seen[app.SettingOnlineEnabled] || !seen[app.SettingOnlineMode] {
+		t.Fatalf("settings %+v", m.Settings)
+	}
+	hooks := map[string]bool{}
+	for _, hk := range m.Hooks {
+		hooks[hk.Event] = true
+	}
+	if !hooks[app.BookingCreatedEvent] || !hooks[app.OnlinePageEvent] {
+		t.Fatalf("hooks %+v", m.Hooks)
+	}
+	if app.BookingCreatedEvent != app.PluginID+".booking.created" || app.OnlinePageEvent != app.PluginID+".online.page" {
+		t.Fatal("event names differ from the contract")
+	}
+}

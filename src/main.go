@@ -36,6 +36,8 @@ func main() {
 		Receipts:     hostview.Receipts{},
 		Pub:          eventPub{},
 		Records:      app.HostRecords{},
+		Cloud:        app.HostCloud{},
+		Setting:      plugin.SettingsGet,
 		ShopCurrency: hostview.ShopCurrency,
 		ShopName:     hostview.ShopName,
 		Users:        hostview.Users,

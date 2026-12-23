@@ -125,10 +125,11 @@ func TestV2Admin_TypesAndProtectedTimes(t *testing.T) {
 	}
 }
 
-// Review 2026-12-20 S12: online booking is not wired, so its settings (lead
-// time, horizon, auto-confirm, new persons online) and a type's "Bookable
-// online" are not shown; a save never touches the stored values. The board
-// refresh and the offer time stay.
+// Online booking (0.6.0, ut-docs#8637): the lead time and the horizon feed the
+// public page, so they are on the form. Auto-confirm, "new persons online"
+// and a type's "Bookable online" are still not read by anything: they are
+// not shown and a save never touches the stored values (review 2026-12-20
+// S12). The board refresh and the offer time stay.
 func TestV2Admin_BoardAndOfferSettings_OnlineHidden(t *testing.T) {
 	h, repo := newHandler(t)
 	stored, _ := repo.Settings(ctx)
@@ -137,12 +138,12 @@ func TestV2Admin_BoardAndOfferSettings_OnlineHidden(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, _ := json.Marshal(view(t, h, admin.ViewSettings, ""))
-	for _, f := range []string{"board_refresh_s", "offer_ttl_min"} {
+	for _, f := range []string{"board_refresh_s", "offer_ttl_min", "online_lead_min", "online_horizon_days"} {
 		if !strings.Contains(string(b), `"name":"`+f+`"`) {
 			t.Fatalf("settings form lacks %s", f)
 		}
 	}
-	for _, f := range []string{"online_lead_min", "online_horizon_days", "online_auto_confirm", "online_new_persons", "settings.v2_help", "field.online"} {
+	for _, f := range []string{"online_auto_confirm", "online_new_persons", "settings.v2_help"} {
 		if strings.Contains(string(b), f) {
 			t.Errorf("settings page shows the unwired online setting %s: %s", f, b)
 		}
@@ -167,20 +168,35 @@ func TestV2Admin_BoardAndOfferSettings_OnlineHidden(t *testing.T) {
 			t.Fatalf("%v accepted", bad)
 		}
 	}
-	// a forged post of the hidden fields changes nothing
+	// the two shown fields are saved; a forged post of the hidden ones changes nothing
 	forged := map[string]any{"online_lead_min": "5", "online_horizon_days": "1", "online_auto_confirm": false, "online_new_persons": false}
 	for k, v := range form {
 		forged[k] = v
 	}
 	wantNotice(t, act(t, h, admin.ViewSettings, admin.ActSaveSettings, forged), "info", "appointments.admin.saved")
-	if s2, _ := repo.Settings(ctx); s2.Online != stored.Online {
-		t.Fatalf("hidden online settings changed: %+v", s2.Online)
+	want := engine.OnlineRules{LeadMin: 5, HorizonDays: 1, AutoConfirm: true, NewPersonsOnline: true}
+	if s2, _ := repo.Settings(ctx); s2.Online != want {
+		t.Fatalf("online settings after the save: %+v, want %+v", s2.Online, want)
 	}
-	// an older form without the board/offer fields keeps them
+	// out of range is refused, as every other number on the form
+	for _, bad := range []map[string]any{{"online_lead_min": "-1"}, {"online_horizon_days": "999"}} {
+		f := map[string]any{}
+		for k, v := range form {
+			f[k] = v
+		}
+		for k, v := range bad {
+			f[k] = v
+		}
+		if n, _ := firstNotice(act(t, h, admin.ViewSettings, admin.ActSaveSettings, f)); n.Level != "error" {
+			t.Fatalf("%v accepted", bad)
+		}
+	}
+	// an older form without the board/offer and online fields keeps them
 	delete(form, "board_refresh_s")
 	delete(form, "offer_ttl_min")
+	s, _ = repo.Settings(ctx)
 	wantNotice(t, act(t, h, admin.ViewSettings, admin.ActSaveSettings, form), "info", "appointments.admin.saved")
-	if s2, _ := repo.Settings(ctx); s2 != s {
+	if s2, _ := repo.Settings(ctx); s2 != s || s2.Online.LeadMin != 5 || s2.BoardRefreshS != 10 {
 		t.Fatalf("an older form reset the v2 settings: %+v", s2)
 	}
 
@@ -225,5 +241,21 @@ func TestV2Admin_BlocksListBounded(t *testing.T) {
 	}
 	if !strings.Contains(string(b), "appointments.admin.blocks.too_many") {
 		t.Fatal("no notice that the list is cut")
+	}
+}
+
+// The shop's booking page link (ut-docs#8637) is drawn as text under its own
+// line, only when there is one.
+func TestSettings_OnlinePageLink(t *testing.T) {
+	h, _ := newHandler(t)
+	b, _ := json.Marshal(view(t, h, admin.ViewSettings, ""))
+	if strings.Contains(string(b), "settings.online_page") || !strings.Contains(string(b), "settings.online_help") {
+		t.Fatalf("no link yet: %s", b)
+	}
+	h.OnlinePage = func() string { return "https://booking.example/abc" }
+	b, _ = json.Marshal(view(t, h, admin.ViewSettings, ""))
+	if !strings.Contains(string(b), `{"key":"appointments.admin.settings.online_page"}`) ||
+		!strings.Contains(string(b), `{"type":"text","text":{"literal":"https://booking.example/abc"}}`) {
+		t.Fatalf("link not drawn as text: %s", b)
 	}
 }

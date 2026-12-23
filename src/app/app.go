@@ -75,6 +75,13 @@ type Deps struct {
 	// Records is the plugin-records channel for the replica snapshot; nil
 	// disables it.
 	Records Records
+	// Cloud is the plugin cloud records channel for the online booking feed
+	// (ut-docs#8637); nil disables it.
+	Cloud Cloud
+	// Setting reads one of the plugin's own settings from the host
+	// (settings_get); nil reads every setting as unset, so online booking
+	// stays off.
+	Setting func(key string) (string, error)
 	// IDs returns unique ids; nil uses random UUIDv4 text.
 	IDs engine.IDGen
 	// Now overrides the event time (tests); zero uses the event's timestamp.
@@ -84,7 +91,8 @@ type Deps struct {
 // Handlers returns the SDK handler table.
 func Handlers(d Deps) plugin.Handlers {
 	h := func(ev plugin.Event) (any, error) { return handle(d, ev) }
-	return plugin.Handlers{evViewAsk: h, evActionAsk: h, evSaleCompleted: h, evCustomerErased: h, TickEvent: h}
+	return plugin.Handlers{evViewAsk: h, evActionAsk: h, evSaleCompleted: h, evCustomerErased: h, TickEvent: h,
+		BookingCreatedEvent: h, OnlinePageEvent: h}
 }
 
 type fixedClock struct{ t time.Time }
@@ -143,6 +151,10 @@ func handle(d Deps, ev plugin.Event) (any, error) {
 		return nil, onSaleCompleted(ctx, d, repo, proc, ev)
 	case evCustomerErased:
 		return nil, onCustomerErased(ctx, repo, ev)
+	case BookingCreatedEvent:
+		return onBookingCreated(ctx, d, repo, ids, now, ev)
+	case OnlinePageEvent:
+		return onOnlinePage(ctx, d, repo, ev)
 	case evViewAsk, evActionAsk:
 	default:
 		return nil, nil
@@ -217,10 +229,11 @@ func answer(ctx context.Context, d Deps, repo *store.Repository, proc *checkout.
 		}
 		if ev.Type == evActionAsk {
 			_ = publishSnapshot(ctx, repo, d, now) // never blocks the operator
+			_ = publishFeed(ctx, repo, d, now)
 		}
 		return ans, nil
 	}
-	h := &admin.Handler{Repo: repo, NewID: ids, Prices: prices(d), Names: names(d)}
+	h := &admin.Handler{Repo: repo, NewID: ids, Prices: prices(d), Names: names(d), OnlinePage: onlinePage(ctx, d, repo)}
 	op := toAdminOperator(p.Operator)
 	var (
 		resp admin.Response
@@ -229,6 +242,7 @@ func answer(ctx context.Context, d Deps, repo *store.Repository, proc *checkout.
 	defer func() { // a changed resource or service reaches replicas too
 		if ev.Type == evActionAsk && err == nil {
 			_ = publishSnapshot(ctx, repo, d, now)
+			_ = publishFeed(ctx, repo, d, now) // hours, services, settings feed the online page
 		}
 	}()
 	if ev.Type == evViewAsk {
@@ -313,6 +327,9 @@ func tick(ctx context.Context, repo *store.Repository, proc *checkout.Processor,
 	}
 	if err := publishSnapshot(ctx, repo, d, now); err != nil {
 		errs = append(errs, "snapshot: "+err.Error())
+	}
+	if err := publishFeed(ctx, repo, d, now); err != nil {
+		errs = append(errs, "feed: "+err.Error())
 	}
 	if len(errs) > 0 {
 		return fmt.Errorf("appointments tick: %s", strings.Join(errs, "; "))

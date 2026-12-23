@@ -1,0 +1,267 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/universaltill/universal-till/sdk/plugin"
+
+	"github.com/universaltill/ut-plugin-page-appointments/src/adapter"
+	"github.com/universaltill/ut-plugin-page-appointments/src/engine"
+	"github.com/universaltill/ut-plugin-page-appointments/src/feed"
+	"github.com/universaltill/ut-plugin-page-appointments/src/online"
+	"github.com/universaltill/ut-plugin-page-appointments/src/store"
+)
+
+// Online booking on the main till (ut-docs#8637, ADR-0267, ADR-0270; shared
+// contract of 2026-12-23). Up: feed P, the availability snapshot, handed to
+// core with cloud_snapshot_put; core uploads it, the plugin has no network.
+// Down: two events core dispatches from a cloud directive, a booking made on
+// the public page and the page's link.
+
+// Version is the plugin version, sent as the feed's engine_version (a test
+// pins it to manifest.json).
+const Version = "0.6.0"
+
+// Events the cloud sends through core's plugin event directive (manifest
+// hooks; a test pins both names).
+const (
+	BookingCreatedEvent = PluginID + ".booking.created"
+	OnlinePageEvent     = PluginID + ".online.page"
+)
+
+// Plugin settings a manager sets on the till's plugin settings form (the
+// manifest declares both). Core's upload gate reads the first one itself
+// (cloud_records requires_setting): while it is off nothing leaves the till.
+const (
+	SettingOnlineEnabled = "online_booking_enabled"
+	SettingOnlineMode    = "online_booking_mode"
+)
+
+// Notes kept beside the plugin's settings.
+const (
+	noteFeedHash  = "feed_hash"
+	noteFeedPutAt = "feed_put_at"
+	notePageKey   = "online_public_key"
+	notePageURL   = "online_url"
+)
+
+// feedFreshness: an unchanged feed is put again after this long, so the
+// cloud knows the till is alive (it stops offering times after 72 hours).
+const feedFreshness = 6 * time.Hour
+
+// Cloud is the plugin cloud records channel (cloud_snapshot_put; permission
+// cloud:records, manifest cloud_records). A nil Cloud turns the feed off.
+type Cloud interface {
+	SnapshotPut(name string, v any) (plugin.CloudPut, error)
+}
+
+// HostCloud is Cloud over the Go guest SDK.
+type HostCloud struct{}
+
+func (HostCloud) SnapshotPut(name string, v any) (plugin.CloudPut, error) {
+	return plugin.CloudSnapshotPut(name, v)
+}
+
+// setting reads one of the plugin's own settings from the host ("" when it
+// is unset, unreadable or there is no host).
+func (d Deps) setting(key string) string {
+	if d.Setting == nil {
+		return ""
+	}
+	v, err := d.Setting(key)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(v)
+}
+
+// onlineOn reports whether a manager switched online booking on.
+func (d Deps) onlineOn() bool {
+	v := strings.Trim(d.setting(SettingOnlineEnabled), `"`)
+	return strings.EqualFold(v, "true") || v == "1"
+}
+
+// sellable lists the shop's services that are in the till's catalogue and
+// active there, with the catalogue's name and price.
+func sellable(ctx context.Context, repo *store.Repository, d Deps) ([]online.Service, error) {
+	st := &adapter.Store{Ctx: ctx, Repo: repo, Catalogue: d.Catalogue, OriginTill: OriginTill}
+	infos, err := st.Services()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]online.Service, 0, len(infos))
+	for _, s := range infos {
+		if s.Active && !s.NotInCatalogue {
+			out = append(out, online.Service{Service: s.Service, Name: s.Name, Price: s.Price})
+		}
+	}
+	return out, nil
+}
+
+// publishFeed builds feed P and hands it to core when its content changed
+// since the last put, or the last put is older than feedFreshness. It does
+// nothing while online booking is off, on a replica, or when the shop has
+// no one who serves. A put the gate refuses (plan, switch) is not recorded,
+// so the next trigger tries again.
+func publishFeed(ctx context.Context, repo *store.Repository, d Deps, now time.Time) error {
+	if d.Cloud == nil || d.isReplica() || !d.onlineOn() {
+		return nil
+	}
+	set, err := repo.Settings(ctx)
+	if err != nil {
+		return err
+	}
+	zone, err := set.Location()
+	if err != nil {
+		return err
+	}
+	recs, err := repo.Resources(ctx)
+	if err != nil {
+		return err
+	}
+	svcs, err := sellable(ctx, repo, d)
+	if err != nil {
+		return err
+	}
+	in := feed.Input{Now: now, Zone: zone, ZoneName: set.ShopZone, Version: Version, Mode: strings.Trim(d.setting(SettingOnlineMode), `"`),
+		StepMin: set.SlotStepMin, LeadMin: set.Online.LeadMin, HorizonDays: set.Online.HorizonDays, Currency: set.Currency}
+	for _, r := range recs {
+		in.Resources = append(in.Resources, feed.Resource{Resource: r.Resource, Label: r.DisplayName})
+	}
+	for _, s := range svcs {
+		in.Services = append(in.Services, feed.Service{Service: s.Service, Name: s.Name, PriceMinor: s.Price.Minor()})
+	}
+	horizon := in.HorizonDays
+	if horizon <= 0 || horizon > feed.MaxHorizon {
+		horizon = feed.MaxHorizon
+	}
+	from, to := now.Add(-48*time.Hour), now.Add(time.Duration(horizon+3)*24*time.Hour)
+	bks, err := repo.Current(ctx, from, to, "")
+	if err != nil {
+		return err
+	}
+	for _, b := range bks {
+		in.Existing = append(in.Existing, b.Appointment)
+	}
+	if in.Blocks, err = repo.Blocks(ctx, from, to); err != nil {
+		return err
+	}
+	p, err := feed.Build(in)
+	if errors.Is(err, feed.ErrNothingToOffer) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	hash := feed.Hash(p)
+	last, err := repo.Note(ctx, noteFeedHash)
+	if err != nil {
+		return err
+	}
+	if last == hash {
+		at, _ := repo.Note(ctx, noteFeedPutAt)
+		if n, err := strconv.ParseInt(at, 10, 64); err == nil && now.Sub(time.Unix(n, 0)) < feedFreshness {
+			return nil
+		}
+	}
+	raw, err := feed.Encode(p)
+	if err != nil {
+		return err
+	}
+	res, err := d.Cloud.SnapshotPut(feed.Name, json.RawMessage(raw))
+	if err != nil || res != plugin.CloudQueued {
+		return err // not queued: nothing recorded, the next trigger tries again
+	}
+	if err := repo.SaveNote(ctx, noteFeedHash, hash); err != nil {
+		return err
+	}
+	return repo.SaveNote(ctx, noteFeedPutAt, strconv.FormatInt(now.Unix(), 10))
+}
+
+// errNotMain: a booking event reached a till that is not the writer.
+var errNotMain = errors.New("appointments: online bookings are applied on the main till only")
+
+// onBookingCreated applies a booking made on the public page and returns the
+// reply core posts back to the cloud. Afterwards the replica snapshot and
+// the feed are refreshed (the time is now busy); neither can fail the reply.
+func onBookingCreated(ctx context.Context, d Deps, repo *store.Repository, ids engine.IDGen, now time.Time, ev plugin.Event) (any, error) {
+	if d.isReplica() {
+		return nil, errNotMain
+	}
+	h := online.Handler{Repo: repo, IDs: ids, Clock: fixedClock{now}, OriginTill: OriginTill,
+		Services: func() ([]online.Service, error) { return sellable(ctx, repo, d) }}
+	reply, err := h.Created(ctx, ev.Payload)
+	if err != nil {
+		return nil, err
+	}
+	_ = publishSnapshot(ctx, repo, d, now)
+	_ = publishFeed(ctx, repo, d, now)
+	return reply, nil
+}
+
+var pageKeyRe = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
+// pageURL keeps a link only when it is a plain https address: the Settings
+// page shows it as text for the owner to copy, and nothing else may get
+// there. Anything else is stored as no link.
+func pageURL(s string) string {
+	if s == "" || len(s) > 200 || strings.ContainsAny(s, " \t\r\n\"'<>\\") {
+		return ""
+	}
+	for _, r := range s {
+		if r < 0x21 || r > 0x7e {
+			return ""
+		}
+	}
+	u, err := url.Parse(s)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
+		return ""
+	}
+	return s
+}
+
+// onOnlinePage stores the shop's public page key and link the cloud minted
+// when it first stored the feed. The plugin never fetches the link.
+func onOnlinePage(ctx context.Context, d Deps, repo *store.Repository, ev plugin.Event) (any, error) {
+	if d.isReplica() {
+		return nil, errNotMain
+	}
+	var p struct {
+		V         int    `json:"v"`
+		PublicKey string `json:"public_key"`
+		URL       string `json:"url"`
+	}
+	if err := json.Unmarshal(ev.Payload, &p); err != nil || p.V != 1 || !pageKeyRe.MatchString(p.PublicKey) {
+		return nil, fmt.Errorf("appointments: bad online page event")
+	}
+	if err := repo.SaveNote(ctx, notePageKey, p.PublicKey); err != nil {
+		return nil, err
+	}
+	if err := repo.SaveNote(ctx, notePageURL, pageURL(p.URL)); err != nil {
+		return nil, err
+	}
+	return json.RawMessage(`{"result":"ok"}`), nil
+}
+
+// onlinePage reads the stored link for the Settings page ("" none, or while
+// online booking is off).
+func onlinePage(ctx context.Context, d Deps, repo *store.Repository) func() string {
+	return func() string {
+		if !d.onlineOn() {
+			return ""
+		}
+		v, err := repo.Note(ctx, notePageURL)
+		if err != nil {
+			return ""
+		}
+		return pageURL(v)
+	}
+}

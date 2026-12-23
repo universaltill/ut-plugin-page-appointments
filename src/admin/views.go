@@ -256,11 +256,21 @@ func (h *Handler) settingsDoc(ctx context.Context) (Document, error) {
 	for _, m := range board.Modes() {
 		names = append(names, Option{Value: string(m), Label: K("appointments.admin.settings.board_names." + string(m))})
 	}
-	return newDoc(kTitleSettings,
+	cs := []Component{
 		paragraph("appointments.admin.settings.intro"),
 		paragraph("appointments.admin.settings.privacy"),
 		paragraph("appointments.admin.settings.checkout_handoff_help"),
 		paragraph("appointments.admin.settings.display_help"),
+		paragraph("appointments.admin.settings.online_help"),
+	}
+	// The shop's public booking page, as text to copy (ut-docs#8637): the
+	// cloud sends the link once it has the shop's first availability.
+	if h.OnlinePage != nil {
+		if link := h.OnlinePage(); link != "" {
+			cs = append(cs, paragraph("appointments.admin.settings.online_page"), Paragraph{Type: "text", Text: L(link)})
+		}
+	}
+	cs = append(cs,
 		form(ActSaveSettings, "appointments.admin.save",
 			Field{Name: "slot_step_min", Label: K("appointments.admin.settings.field.slot_step"), Kind: "select", Options: opts, Value: num(s.SlotStepMin)},
 			Field{Name: "no_show_grace_min", Label: K("appointments.admin.settings.field.no_show_grace"), Kind: "number", Required: true, Value: num(s.NoShowGraceMin)},
@@ -275,8 +285,8 @@ func (h *Handler) settingsDoc(ctx context.Context) (Document, error) {
 			Field{Name: "board_names", Label: K("appointments.admin.settings.field.board_names"), Kind: "select", Options: names, Value: s.BoardNames},
 			Field{Name: "board_refresh_s", Label: K("appointments.admin.settings.field.board_refresh"), Kind: "number", Required: true, Value: num(s.BoardRefreshS)},
 			Field{Name: "offer_ttl_min", Label: K("appointments.admin.settings.field.offer_ttl"), Kind: "number", Required: true, Value: num(s.OfferTTLMin)},
-			// The online rules (s.Online) are not shown until online booking is
-			// wired (review 2026-12-20 S12); the stored values stay.
-		),
-	), nil
+			Field{Name: "online_lead_min", Label: K("appointments.admin.settings.field.online_lead"), Kind: "number", Required: true, Value: num(s.Online.LeadMin)},
+			Field{Name: "online_horizon_days", Label: K("appointments.admin.settings.field.online_horizon"), Kind: "number", Required: true, Value: num(s.Online.HorizonDays)},
+		))
+	return newDoc(kTitleSettings, cs...), nil
 }

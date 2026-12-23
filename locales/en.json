@@ -603,5 +603,16 @@
   "appt.cal.today_done_count.one": "%d visit done.",
   "appt.cal.today_done_count.other": "%d visits done.",
   "appt.cal.d_date": "%s %d %s",
-  "appt.cal.till_heading_noname": "Take to till: %s"
+  "appt.cal.till_heading_noname": "Take to till: %s",
+  "appointments.admin.settings.online_help": "Online booking: people book a time on your public booking page and it lands on this calendar. Switch it on or off in the Appointments plugin settings of this till (managers only). The two online booking fields below set how soon and how far ahead a time is offered.",
+  "appointments.admin.settings.online_page": "Your booking page. Copy this link to your website or share it:",
+  "appointments.admin.settings.field.online_lead": "Online booking: earliest start, minutes from now (0 to 43200)",
+  "appointments.admin.settings.field.online_horizon": "Online booking: days ahead that can be booked (1 to 180, 0 = 60)",
+  "appointments.setting.online_enabled.label": "Take bookings online",
+  "appointments.setting.online_enabled.help": "On: this till sends your booking page what it needs to offer times: your services and prices, the people who serve as named on the calendar, their working hours and when they are busy. The name of a person who booked is never sent. Needs a plan with online booking and the main till. Off: nothing is sent and the page takes no bookings.",
+  "appointments.setting.online_mode.label": "When someone books online",
+  "appointments.setting.online_mode.help": "Ask this till first: a time is booked only if it is still free here. Confirm at once: the person is told it is booked straight away, which can rarely double-book when this till is offline. Paused: the page takes no bookings.",
+  "appointments.setting.online_mode.opt.request": "Ask this till first",
+  "appointments.setting.online_mode.opt.instant": "Confirm at once",
+  "appointments.setting.online_mode.opt.pause": "Paused"
 }

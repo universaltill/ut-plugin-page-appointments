@@ -65,6 +65,9 @@ type Handler struct {
 	// is nil the handler fails closed with DefaultCanAdmin: no operator
 	// (sign-in off) or a manager, admin or owner role.
 	CanAdmin func(*Operator) bool
+	// OnlinePage is the shop's public booking page link (ut-docs#8637), ""
+	// when there is none to show; nil shows none. It is drawn as text.
+	OnlinePage func() string
 }
 
 // Error codes shown to the operator; each has a key
@@ -464,14 +467,15 @@ func (h *Handler) saveSettings(ctx context.Context, f formValues) error {
 	if v := f.str("board_names"); v != "" {
 		cur.BoardNames = v
 	}
-	// engine v2 fields (0.6.0); an older form without them keeps the stored
-	// values. The online rules are not on the form and never read from a
-	// post until online booking is wired (review 2026-12-20 S12): the stored
-	// values stay.
+	// engine v2 and online booking fields; an older form without them keeps
+	// the stored values. Auto-confirm and "new persons online" are not on
+	// the form and never read from a post (review 2026-12-20 S12).
 	for _, p := range []struct {
 		field string
 		dst   *int
-	}{{"board_refresh_s", &cur.BoardRefreshS}, {"offer_ttl_min", &cur.OfferTTLMin}} {
+	}{{"board_refresh_s", &cur.BoardRefreshS}, {"offer_ttl_min", &cur.OfferTTLMin},
+		// online booking (0.6.0): how soon and how far ahead a time is offered
+		{"online_lead_min", &cur.Online.LeadMin}, {"online_horizon_days", &cur.Online.HorizonDays}} {
 		if _, ok := f.m[p.field]; !ok {
 			continue
 		}

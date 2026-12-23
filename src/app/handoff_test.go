@@ -232,10 +232,11 @@ func TestManifestCarriesTheHandoffSeam(t *testing.T) {
 	if err := json.Unmarshal(b, &m); err != nil {
 		t.Fatal(err)
 	}
-	if m.Version != "0.5.0" { // 0.5.0: booking customers (customers:pick, customer.erased)
+	if m.Version != "0.6.0" { // 0.6.0: online booking (feed P, booking events; ut-docs#8637)
 		t.Errorf("version %s", m.Version)
 	}
-	want := map[string]string{"ui.view.ask": "view", "ui.action.ask": "view", "sale.completed": "sale.completed", "customer.erased": "customer.erased"}
+	want := map[string]string{"ui.view.ask": "view", "ui.action.ask": "view", "sale.completed": "sale.completed", "customer.erased": "customer.erased",
+		app.BookingCreatedEvent: "booking.created", app.OnlinePageEvent: "online.page"}
 	if len(m.Hooks) != len(want) {
 		t.Errorf("hooks %+v", m.Hooks)
 	}
@@ -244,7 +245,7 @@ func TestManifestCarriesTheHandoffSeam(t *testing.T) {
 			t.Errorf("hook %+v", h)
 		}
 	}
-	if len(m.Permissions) != 10 { // 10: customers:pick for booking customers (0.5.0)
+	if len(m.Permissions) != 12 { // 12: cloud:records and cloud:directive for online booking (0.6.0)
 		t.Errorf("permissions changed: %v", m.Permissions)
 	}
 	pageViews := map[string]bool{}
@@ -283,14 +284,13 @@ func TestSaleCompleted_CashierIsTheActor(t *testing.T) {
 	}
 }
 
-// Review 2026-12-20 S14: min_pos_version is the first till release with
-// every host part this plugin uses: core's time_grid (block_action,
-// select_action, light_spans, scroll_to), month_grid, resize_action, the
-// suggestions set_customer effect, the customer field and customers:pick
-// with the customers_names host function all arrive in universal-till
-// v0.43.0 (commit eb66d7005, `git tag --contains` -> v0.43.0; v0.42.0 has
-// none of them); users.list.v1 is older (v0.31.5). Core compares the parts
-// numerically (internal/plugins/update_checker.go compareVersions).
+// min_pos_version is the first till release with every host part this
+// plugin uses. Review 2026-12-20 S14 put it at v0.43.0 (time_grid,
+// month_grid, resize_action, customers_names). Online booking (0.6.0,
+// ut-docs#8637) also needs core to upload the queued snapshot and to dispatch
+// the plugin event directive: v0.44.6 has neither, so the floor is the
+// first version after it. Core compares the parts numerically
+// (internal/plugins/update_checker.go compareVersions).
 func TestManifestMinPOSVersion(t *testing.T) {
 	b, err := os.ReadFile("../../manifest.json")
 	if err != nil {
@@ -302,8 +302,8 @@ func TestManifestMinPOSVersion(t *testing.T) {
 	if err := json.Unmarshal(b, &m); err != nil {
 		t.Fatal(err)
 	}
-	if m.MinPOS != "0.43.0" {
-		t.Fatalf("min_pos_version %q, want 0.43.0 (the first till with time_grid, month_grid, resize_action and customers_names)", m.MinPOS)
+	if m.MinPOS != "0.44.7" {
+		t.Fatalf("min_pos_version %q, want 0.44.7 (the first till after v0.44.6, which cannot upload the feed or deliver a booking)", m.MinPOS)
 	}
 }
 
