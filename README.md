@@ -125,10 +125,11 @@ published until ADR-0221 is accepted and the owner enables publishing.
   no name of a person who booked, no id of the till's own, no reason for
   time off. It is put after every change and on the 15-minute tick, only
   when its content changed or six hours passed.
-  Switching it off sends nothing more and tells the cloud nothing: the page
-  goes on offering times until the cloud's copy is 72 hours old, a booking
-  made in that time is still applied here, and the cloud deletes its copy
-  after 90 days without a report. "Paused" stops the page while the switch
+  Switching it off puts no more snapshots and tells the cloud nothing: the
+  page goes on offering times until the cloud's copy is 72 hours old, a
+  booking made in that time is still applied and answered here, a cancel
+  made while it is off reaches the cloud only once it is on again, and the
+  cloud deletes its copy after 90 days without a report. "Paused" stops the page while the switch
   stays on. The setting's help says so (legal review 2026-12-23, record
   `docs/code-reviews/2026-12-23-online-booking-0.6.0.md`).
   Cancel from the till (ut-docs#8692): when staff cancel a visit that was
