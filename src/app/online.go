@@ -16,6 +16,7 @@ import (
 	"github.com/universaltill/ut-plugin-page-appointments/src/adapter"
 	"github.com/universaltill/ut-plugin-page-appointments/src/engine"
 	"github.com/universaltill/ut-plugin-page-appointments/src/feed"
+	"github.com/universaltill/ut-plugin-page-appointments/src/labels"
 	"github.com/universaltill/ut-plugin-page-appointments/src/online"
 	"github.com/universaltill/ut-plugin-page-appointments/src/store"
 )
@@ -248,7 +249,8 @@ func publishFeed(ctx context.Context, repo *store.Repository, d Deps, now time.T
 		return err
 	}
 	in := feed.Input{Now: now, Zone: zone, ZoneName: set.ShopZone, Version: Version, Mode: strings.Trim(d.setting(SettingOnlineMode), `"`),
-		StepMin: set.SlotStepMin, LeadMin: set.Online.LeadMin, HorizonDays: set.Online.HorizonDays, SelfCutoffMin: set.SelfCutoffMin, Currency: set.Currency}
+		StepMin: set.SlotStepMin, LeadMin: set.Online.LeadMin, HorizonDays: set.Online.HorizonDays, SelfCutoffMin: set.SelfCutoffMin,
+		SpecialCategory: labels.Get(set.LabelPack).SpecialCategory, Currency: set.Currency}
 	for _, r := range recs {
 		in.Resources = append(in.Resources, feed.Resource{Resource: r.Resource, Label: r.DisplayName})
 	}

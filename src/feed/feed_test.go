@@ -418,3 +418,25 @@ func TestSelfCutoffIsSentOnlyWhenSet(t *testing.T) {
 		}
 	}
 }
+
+// A shop whose clients' details may reveal health data says so: the cloud
+// then gives no client link and imports no client list (ut-docs#8351, #8286).
+// Absent otherwise, so a cloud that does not know the field is only refused
+// by such a shop.
+func TestSpecialCategoryIsSentOnlyWhenTrue(t *testing.T) {
+	in := shop(t)
+	p, err := Build(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := json.Marshal(p); strings.Contains(string(b), "special_category") {
+		t.Fatalf("sent for an ordinary shop: %s", b)
+	}
+	in.SpecialCategory = true
+	if p, err = Build(in); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := json.Marshal(p); !strings.Contains(string(b), `"special_category":true`) {
+		t.Fatalf("not sent: %s", b)
+	}
+}

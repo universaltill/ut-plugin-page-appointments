@@ -35,3 +35,11 @@ Red first: `src/online/change_test.go:40:18: r.h.Cancelled undefined`, `in.SelfC
 "clients" in the new label. `scripts/verify.sh`: OK (with -race). `scripts/realhost.sh <till at debug/online-booking>
 TestAppointmentsRealHost_Online_8637`: PASS, with a new step for both events (packaged wasm in the real till host).
 Not run: a till linked to a cloud over the network.
+
+## After the legal decision (2026-12-24)
+
+The clinic pack marks feed P with `policy.special_category: true`; the cloud then gives no client link and imports no
+client list (legal record of ut-docs#8351 and #8286). Sent only for that pack. A cloud without the field refuses the whole
+feed of such a shop, which closes its online booking until the cloud part is deployed; other shops are not affected.
+Red first: `in.SpecialCategory undefined`, `queued(t, h).Policy.SpecialCategory undefined`.
+

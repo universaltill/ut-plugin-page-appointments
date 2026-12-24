@@ -48,6 +48,10 @@ type Pack struct {
 	// QueueByDefault is whether the walk-in queue module is on by default for
 	// this vertical (on for barbers and salons, off for clinics).
 	QueueByDefault bool
+	// SpecialCategory is whether this vertical's clients' details may reveal
+	// health data (clinics): online booking then gives no client link and the
+	// cloud imports no client list (ut-docs#8351, #8286).
+	SpecialCategory bool
 }
 
 // Default is the pack of a shop that has not picked one. The host does not
@@ -59,7 +63,7 @@ var packs = []Pack{
 	{ID: "generic", QueueByDefault: true},
 	{ID: "salon", QueueByDefault: true},
 	{ID: "barber", QueueByDefault: true},
-	{ID: "clinic", QueueByDefault: false},
+	{ID: "clinic", QueueByDefault: false, SpecialCategory: true},
 }
 
 // IDs lists the packs in display order, the default first.

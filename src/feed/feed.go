@@ -117,6 +117,11 @@ type Policy struct {
 	// none: the cloud then uses its own default, and one that does not know
 	// the field would refuse the whole snapshot.
 	SelfCutoffMin *int `json:"self_cutoff_min,omitempty"`
+	// SpecialCategory: the shop's clients' details may reveal health data
+	// (the clinic pack). The cloud then gives no client link and imports no
+	// client list. Absent otherwise: a cloud that does not know the field
+	// refuses the whole snapshot, which closes such a shop, not others.
+	SpecialCategory bool `json:"special_category,omitempty"`
 }
 
 // ResourceRow is one person who serves. Only the label is ever shown.
@@ -211,6 +216,7 @@ type Input struct {
 	// rules; out-of-range values are clamped to the contract's bounds.
 	StepMin, LeadMin, HorizonDays int
 	SelfCutoffMin                 *int // nil: the shop set none
+	SpecialCategory               bool // the shop's pack is a health or care service's
 	Currency                      string
 	Resources                     []Resource
 	Services                      []Service
@@ -393,6 +399,7 @@ func Build(in Input) (Projection, error) {
 			p.ReleasedMoved = append(p.ReleasedMoved, MovedRow{ID: id, Start: at.UTC()})
 		}
 	}
+	p.Policy.SpecialCategory = in.SpecialCategory
 	if in.SelfCutoffMin != nil {
 		c := clamp(*in.SelfCutoffMin, -1, MaxCutoffMin)
 		p.Policy.SelfCutoffMin = &c

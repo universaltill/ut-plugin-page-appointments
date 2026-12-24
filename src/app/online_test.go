@@ -833,3 +833,31 @@ func TestClientChangesAreAppliedAndPublished(t *testing.T) {
 		t.Fatalf("busy after the cancel %+v", p.Busy)
 	}
 }
+
+// The clinic label pack marks the feed as special category (ut-docs#8351,
+// #8286); the other packs do not.
+func TestTheClinicPackMarksTheFeed(t *testing.T) {
+	r, h := onlineRig(t)
+	repo := store.New(r.db, nil, nil, "main")
+	ctx := context.Background()
+	set, err := repo.Settings(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	set.LabelPack = "barber"
+	if err := repo.SaveSettings(ctx, set); err != nil {
+		t.Fatal(err)
+	}
+	r.send(t, app.TickEvent, map[string]any{})
+	if queued(t, h).Policy.SpecialCategory {
+		t.Fatal("a barber is marked")
+	}
+	set.LabelPack = "clinic"
+	if err := repo.SaveSettings(ctx, set); err != nil {
+		t.Fatal(err)
+	}
+	r.send(t, app.TickEvent, map[string]any{})
+	if !queued(t, h).Policy.SpecialCategory {
+		t.Fatal("a clinic is not marked")
+	}
+}
