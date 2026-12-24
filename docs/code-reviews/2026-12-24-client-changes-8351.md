@@ -32,4 +32,6 @@ Independent review: **pending**.
 
 Red first: `src/online/change_test.go:40:18: r.h.Cancelled undefined`, `in.SelfCutoffMin undefined`,
 `s.SelfCutoffMin undefined`, `undefined: app.BookingCancelledEvent`; then `TestAdmin_PagesUseTheLabelPack` caught the word
-"clients" in the new label. Full gate and real-host run: see the pull request.
+"clients" in the new label. `scripts/verify.sh`: OK (with -race). `scripts/realhost.sh <till at debug/online-booking>
+TestAppointmentsRealHost_Online_8637`: PASS, with a new step for both events (packaged wasm in the real till host).
+Not run: a till linked to a cloud over the network.
