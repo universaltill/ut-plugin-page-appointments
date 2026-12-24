@@ -337,12 +337,13 @@ func TestOnlineNamesMatchTheManifest(t *testing.T) {
 		hooks[hk.Event] = true
 	}
 	if !hooks[app.BookingCreatedEvent] || !hooks[app.OnlinePageEvent] || !hooks[app.AvailabilityWantedEvent] ||
-		!hooks[app.BookingCancelledEvent] || !hooks[app.BookingMoveEvent] {
+		!hooks[app.BookingCancelledEvent] || !hooks[app.BookingMoveEvent] || !hooks[app.MoveUndoneEvent] {
 		t.Fatalf("hooks %+v", m.Hooks)
 	}
 	if app.BookingCreatedEvent != app.PluginID+".booking.created" || app.OnlinePageEvent != app.PluginID+".online.page" ||
 		app.AvailabilityWantedEvent != app.PluginID+".availability.wanted" ||
-		app.BookingCancelledEvent != app.PluginID+".booking.cancelled" || app.BookingMoveEvent != app.PluginID+".booking.move" {
+		app.BookingCancelledEvent != app.PluginID+".booking.cancelled" || app.BookingMoveEvent != app.PluginID+".booking.move" ||
+		app.MoveUndoneEvent != app.PluginID+".booking.move_undone" {
 		t.Fatal("event names differ from the contract")
 	}
 }

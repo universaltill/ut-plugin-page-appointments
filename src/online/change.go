@@ -186,3 +186,103 @@ func (h Handler) Move(ctx context.Context, raw []byte) (json.RawMessage, error) 
 		}
 	})
 }
+
+// undoReason is the override reason of a visit put back by the cloud: a fixed
+// text, never client detail.
+const undoReason = "Move undone online: the cloud kept the old time"
+
+// Undo is the payload of booking.move_undone (version 1).
+type Undo struct {
+	V             int    `json:"v"`
+	UndoID        string `json:"undo_id"`
+	ChangeID      string `json:"change_id"`
+	BookingID     string `json:"booking_id"`
+	MovedStartsAt string `json:"moved_starts_at"`
+	StartsAt      string `json:"starts_at"`
+	EndsAt        string `json:"ends_at"`
+	ResourceID    string `json:"resource_id"`
+}
+
+// MoveUndone applies one booking.move_undone event (review 2026-12-24, round
+// 2): this till said yes to a move, but its answer reached the cloud after the
+// move ran out and the new time had been confirmed to another client, so the
+// cloud kept the visit at its old time. The visit goes back there, by force
+// like a booking the cloud confirmed (the cloud holds that time for it), so
+// the till, the client's page and the shop's diary agree. A visit staff
+// changed or began since is left as it is and the cloud is told.
+func (h Handler) MoveUndone(ctx context.Context, raw []byte) (json.RawMessage, error) {
+	var ev Undo
+	if err := json.Unmarshal(raw, &ev); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrBadEvent, err)
+	}
+	switch {
+	case ev.V != 1:
+		return nil, fmt.Errorf("%w: version", ErrBadEvent)
+	case !changeIDRe.MatchString(ev.UndoID) || !changeIDRe.MatchString(ev.ChangeID) || ev.UndoID == ev.ChangeID:
+		return nil, fmt.Errorf("%w: undo_id", ErrBadEvent)
+	case !bookingIDRe.MatchString(ev.BookingID) || !refRe.MatchString(ev.ResourceID):
+		return nil, fmt.Errorf("%w: booking_id", ErrBadEvent)
+	}
+	var ts [2]time.Time
+	for i, s := range []string{ev.MovedStartsAt, ev.StartsAt} {
+		t, err := time.Parse(time.RFC3339, s)
+		if err != nil {
+			return nil, fmt.Errorf("%w: time", ErrBadEvent)
+		}
+		ts[i] = t.UTC().Truncate(time.Minute)
+	}
+	moved, back := ts[0], ts[1]
+	return h.answerOnce(ctx, ev.UndoID, func() (Reply, error) {
+		if _, err := h.Repo.Get(ctx, ev.UndoID); err == nil {
+			return Reply{Result: "accepted"}, nil // written before and not remembered
+		} else if !errors.Is(err, store.ErrNotFound) {
+			return Reply{}, err
+		}
+		b, found, err := h.visit(ctx, ev.BookingID)
+		switch {
+		case err != nil:
+			return Reply{}, err
+		case !found:
+			return declined(ReasonUnknownBooking), nil
+		case b.Start.Equal(back) && b.ResourceID == ev.ResourceID:
+			return Reply{Result: "accepted"}, nil // already where the cloud has it
+		case b.State == engine.CheckedIn || b.State == engine.InService || b.State == engine.Completed:
+			return declined(ReasonVisitStarted), nil
+		case b.State != engine.Booked && b.State != engine.Confirmed, !b.Start.Equal(moved):
+			return declined(ReasonChangedByShop), nil
+		}
+		return Reply{Result: "accepted"}, h.putBack(ctx, b, ev.UndoID, back, ev.ResourceID)
+	})
+}
+
+// putBack supersedes visit b with the same visit at start on resource,
+// stored even where it overlaps a live booking, with an override event
+// naming the other one (as force does for a booking the cloud confirmed).
+func (h Handler) putBack(ctx context.Context, b store.Booking, id string, start time.Time, resource string) error {
+	n, err := engine.Supersede(b.Appointment, start, resource, id, h.IDs)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrBadEvent, err)
+	}
+	now := h.Clock.Now().UTC()
+	n.CreatedAt = now
+	around, err := h.Repo.Current(ctx, n.Start.Add(-24*time.Hour), n.End.Add(24*time.Hour), "")
+	if err != nil {
+		return err
+	}
+	var existing []engine.Appointment
+	for _, a := range around {
+		if a.ID != b.ID {
+			existing = append(existing, a.Appointment)
+		}
+	}
+	events := []engine.Event{{ID: h.IDs(), AppointmentID: n.ID, ActorUserID: ForcedActor, At: now, Kind: engine.KindStateChange, ToState: n.State}}
+	res, err := engine.CheckConflict(n, existing, engine.Policy{}, nil, h.Clock, h.IDs)
+	switch {
+	case errors.Is(err, engine.ErrConflict):
+		events = append(events, engine.Event{ID: h.IDs(), AppointmentID: n.ID, ActorUserID: ForcedActor, At: now,
+			Kind: engine.KindConflictOverride, FromState: n.State, ToState: n.State, Reason: undoReason, ConflictingIDs: res.ConflictingIDs})
+	case err != nil:
+		return fmt.Errorf("%w: %v", ErrBadEvent, err)
+	}
+	return h.Repo.Insert(ctx, store.Booking{Appointment: n, FirstName: b.FirstName, Currency: b.Currency, Type: b.Type}, events)
+}

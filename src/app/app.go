@@ -93,7 +93,7 @@ func Handlers(d Deps) plugin.Handlers {
 	h := func(ev plugin.Event) (any, error) { return handle(d, ev) }
 	return plugin.Handlers{evViewAsk: h, evActionAsk: h, evSaleCompleted: h, evCustomerErased: h, TickEvent: h,
 		BookingCreatedEvent: h, OnlinePageEvent: h, AvailabilityWantedEvent: h,
-		BookingCancelledEvent: h, BookingMoveEvent: h}
+		BookingCancelledEvent: h, BookingMoveEvent: h, MoveUndoneEvent: h}
 }
 
 type fixedClock struct{ t time.Time }
@@ -152,7 +152,7 @@ func handle(d Deps, ev plugin.Event) (any, error) {
 		return nil, onSaleCompleted(ctx, d, repo, proc, ev)
 	case evCustomerErased:
 		return nil, onCustomerErased(ctx, repo, ev)
-	case BookingCreatedEvent, BookingCancelledEvent, BookingMoveEvent:
+	case BookingCreatedEvent, BookingCancelledEvent, BookingMoveEvent, MoveUndoneEvent:
 		return onBooking(ctx, d, repo, ids, now, ev)
 	case OnlinePageEvent:
 		return onOnlinePage(ctx, d, repo, ev)

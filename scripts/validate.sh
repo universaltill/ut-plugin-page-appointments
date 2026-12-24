@@ -73,7 +73,7 @@ for e in m.get("entries", []):
     if e.get("type") == "page" and not str(e.get("route", "")).startswith("/plugin/"): errs.append(f"page {e.get('key')}: route must start with /plugin/")
 hooks = {h.get("event") for h in m.get("hooks", [])}
 if not {"ui.view.ask", "ui.action.ask", "sale.completed"} <= hooks: errs.append("hooks must include ui.view.ask, ui.action.ask and sale.completed (checkout handoff, ut-docs#7115)")
-for name in ("booking.created", "online.page", "availability.wanted", "booking.cancelled", "booking.move"):
+for name in ("booking.created", "online.page", "availability.wanted", "booking.cancelled", "booking.move", "booking.move_undone"):
     if pid + "." + name not in hooks: errs.append(f"hooks must include {pid}.{name} (online booking, ut-docs#8637)")
 if "customer.erased" not in hooks: errs.append("hooks must include customer.erased (booking customers lose their link on erasure, 0.9.0+)")
 page_views = {e.get("view") for e in m.get("entries", []) if e.get("type") == "page"}

@@ -56,3 +56,23 @@ Red first: `in.SpecialCategory undefined`, `queued(t, h).Policy.SpecialCategory 
   cloud. The client's link itself still needs the cloud part, which also checks the plugin version (0.6.0) before it
   gives a link.
 
+## Round 2 of the review (Fable, 2026-12-24)
+
+**Hard condition.** The booking train of 2026-12-24 ships `booking-privacy-v3` without the link sentences and goes out
+before slice B. That is acceptable only because the client-email, shop-notice and link switches
+(`online_booking_client_messages_enabled`, `online_booking_shop_alerts_enabled`, `online_booking_self_service_enabled`)
+all stay off for every shop until slice B is live. Switch-on check (ut-cloud operations.md): the deployed
+`locales/en-GB.json` holds "If this page gives you a link".
+
+- **Version 0.7.0.** PR 13's branch already reports 0.6.0 without a `booking.cancelled` hook, so the cloud's gate could
+  not tell the two apart. This branch is 0.7.0 and the cloud gives a link from 0.7.0 on. Red first: `undefined:
+  app.MoveUndoneEvent` (the manifest test pinning 0.7.0 and the new hook).
+- **`booking.move_undone`.** When the cloud refuses a late yes (the new time went to another client meanwhile), it asks
+  the till to put the visit back; the till supersedes the moved visit with one at the old time, stored even beside
+  another visit, with an override event (`Move undone online: the cloud kept the old time`), as for a booking the cloud
+  confirmed. A visit staff changed or began since is left (`changed_by_shop`, `visit_started`); one already at the old
+  time is answered yes. Answered once per undo id. Red first: `r.h.MoveUndone undefined`, then `override_not_allowed`
+  (the shop's double-booking policy is off by default, so the first try through `RescheduleAs` failed).
+- The version is raised in `manifest.json`, `app.Version` and the pinned tests; release notes for 0.7.0 must name the
+  new hook.
+

@@ -204,7 +204,12 @@ published until ADR-0221 is accepted and the owner enables publishing.
   rules as a new online booking, else answers `declined` (`slot_taken`,
   `changed_by_shop`, `visit_started`, `expired`, `unknown_booking`) and
   changes nothing. The answer is kept in `online_bookings` under the change's
-  own id. The Settings page has the cut-off (until when a person who booked
+  own id. `<plugin id>.booking.move_undone` (0.7.0) puts a visit this till
+  moved back to its old time when the cloud could not keep the move (the
+  till's yes arrived after the move ran out and the new time had been
+  confirmed to someone else); it is stored even beside another visit, with an
+  override event, as a booking the cloud confirmed is. The cloud gives the
+  client's link only to a till that reports 0.7.0 or later. The Settings page has the cut-off (until when a person who booked
   may do so); it is in the feed (`policy.self_cutoff_min`) only once a
   manager changed it and the cloud said it takes the field. The clinic pack
   marks the feed `policy.special_category`, also only for a cloud that takes

@@ -30,7 +30,7 @@ import (
 
 // Version is the plugin version, sent as the feed's engine_version (a test
 // pins it to manifest.json).
-const Version = "0.6.0"
+const Version = "0.7.0"
 
 // Events the cloud sends through core's plugin event directive (manifest
 // hooks; a test pins both names).
@@ -44,6 +44,9 @@ const (
 	// a cancel the cloud already made, and a move this till decides.
 	BookingCancelledEvent = PluginID + ".booking.cancelled"
 	BookingMoveEvent      = PluginID + ".booking.move"
+	// MoveUndoneEvent: the cloud could not keep a move this till made and
+	// asks it to put the visit back (review 2026-12-24, round 2).
+	MoveUndoneEvent = PluginID + ".booking.move_undone"
 )
 
 // Plugin settings a manager sets on the till's plugin settings form (the
@@ -385,6 +388,8 @@ func onBooking(ctx context.Context, d Deps, repo *store.Repository, ids engine.I
 		apply = h.Cancelled
 	case BookingMoveEvent:
 		apply = h.Move
+	case MoveUndoneEvent:
+		apply = h.MoveUndone
 	}
 	reply, err := apply(ctx, ev.Payload)
 	if err != nil {

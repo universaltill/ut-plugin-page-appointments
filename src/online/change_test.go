@@ -198,3 +198,73 @@ func TestBadChangeEventsAreErrors(t *testing.T) {
 	}
 	_ = online.ReasonVisitStarted
 }
+
+// booking.move_undone (review round 2): the cloud could not keep a move the
+// till made (its yes arrived late and the new time was confirmed to
+// another client), so the till puts the visit back to the old time, by force
+// like a booking the cloud confirmed, and the diary says so.
+const uid = "d0d00a1b3c4d5e6f708192a3b4c5d6e7"
+
+func undoEv(undo, booking string, moved, back time.Time) []byte {
+	b, _ := json.Marshal(map[string]any{"v": 1, "undo_id": undo, "change_id": cid, "booking_id": booking,
+		"moved_starts_at": moved.Format(time.RFC3339), "starts_at": back.Format(time.RFC3339),
+		"ends_at": back.Add(30 * time.Minute).Format(time.RFC3339), "resource_id": "st1"})
+	return b
+}
+
+func (r *rig) undo(t *testing.T, raw []byte) string {
+	t.Helper()
+	out, err := r.h.MoveUndone(ctx, raw)
+	must(t, err)
+	return string(out)
+}
+
+func TestMoveUndonePutsTheVisitBack(t *testing.T) {
+	r := newRig(t)
+	r.send(t, ev(bid, 10, 0))
+	if got := r.move(t, moveEv(cid, bid, at(10, 0), at(11, 0))); got != yes {
+		t.Fatal(got)
+	}
+	// meanwhile a walk-in took the old time on the till
+	r.send(t, ev(bid2, 10, 0))
+	if got := r.undo(t, undoEv(uid, bid, at(11, 0), at(10, 0))); got != yes {
+		t.Fatal(got)
+	}
+	var back []string
+	for _, b := range r.day(t) {
+		if b.State == engine.Booked && b.Start.Equal(at(10, 0)) {
+			back = append(back, b.ID)
+		}
+		if b.Start.Equal(at(11, 0)) {
+			t.Fatalf("still at the new time: %+v", b)
+		}
+	}
+	if len(back) != 2 {
+		t.Fatalf("not put back beside the other visit: %+v", r.day(t))
+	}
+	// Delivered again: the same answer, nothing more.
+	n := len(r.day(t))
+	if got := r.undo(t, undoEv(uid, bid, at(11, 0), at(10, 0))); got != yes || len(r.day(t)) != n {
+		t.Fatalf("again: %s %d", got, len(r.day(t)))
+	}
+}
+
+func TestMoveUndoneLeavesWhatStaffChanged(t *testing.T) {
+	r := newRig(t)
+	r.send(t, ev(bid, 10, 0))
+	if got := r.move(t, moveEv(cid, bid, at(10, 0), at(11, 0))); got != yes {
+		t.Fatal(got)
+	}
+	head := r.day(t)[0].ID
+	_, err := r.repo.Reschedule(ctx, head, at(15, 0), "st1", "u1", nil)
+	must(t, err)
+	if got := r.undo(t, undoEv(uid, bid, at(11, 0), at(10, 0))); got != no+"changed_by_shop"+`"}` {
+		t.Fatal(got)
+	}
+	// Already where the cloud has it: nothing to do.
+	r2 := newRig(t)
+	r2.send(t, ev(bid, 10, 0))
+	if got := r2.undo(t, undoEv(uid, bid, at(11, 0), at(10, 0))); got != yes || len(r2.day(t)) != 1 || !r2.day(t)[0].Start.Equal(at(10, 0)) {
+		t.Fatalf("%s %+v", got, r2.day(t))
+	}
+}
