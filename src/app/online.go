@@ -38,6 +38,10 @@ const (
 	// AvailabilityWantedEvent: the cloud deleted its copy of the feed while
 	// its own switch or the plan was off, and wants it again (ut-docs#8705).
 	AvailabilityWantedEvent = PluginID + ".availability.wanted"
+	// The client's own changes through the link of a booking (ut-docs#8351):
+	// a cancel the cloud already made, and a move this till decides.
+	BookingCancelledEvent = PluginID + ".booking.cancelled"
+	BookingMoveEvent      = PluginID + ".booking.move"
 )
 
 // Plugin settings a manager sets on the till's plugin settings form (the
@@ -244,7 +248,7 @@ func publishFeed(ctx context.Context, repo *store.Repository, d Deps, now time.T
 		return err
 	}
 	in := feed.Input{Now: now, Zone: zone, ZoneName: set.ShopZone, Version: Version, Mode: strings.Trim(d.setting(SettingOnlineMode), `"`),
-		StepMin: set.SlotStepMin, LeadMin: set.Online.LeadMin, HorizonDays: set.Online.HorizonDays, Currency: set.Currency}
+		StepMin: set.SlotStepMin, LeadMin: set.Online.LeadMin, HorizonDays: set.Online.HorizonDays, SelfCutoffMin: set.SelfCutoffMin, Currency: set.Currency}
 	for _, r := range recs {
 		in.Resources = append(in.Resources, feed.Resource{Resource: r.Resource, Label: r.DisplayName})
 	}
@@ -344,16 +348,24 @@ func publishFeed(ctx context.Context, repo *store.Repository, d Deps, now time.T
 // errNotMain: a booking event reached a till that is not the writer.
 var errNotMain = errors.New("appointments: online bookings are applied on the main till only")
 
-// onBookingCreated applies a booking made on the public page and returns the
-// reply core posts back to the cloud. Afterwards the replica snapshot and
-// the feed are refreshed (the time is now busy); neither can fail the reply.
-func onBookingCreated(ctx context.Context, d Deps, repo *store.Repository, ids engine.IDGen, now time.Time, ev plugin.Event) (any, error) {
+// onBooking applies a booking made on the public page, or the client's own
+// change of one, and returns the reply core posts back to the cloud.
+// Afterwards the replica snapshot and the feed are refreshed (what is busy
+// changed); neither can fail the reply.
+func onBooking(ctx context.Context, d Deps, repo *store.Repository, ids engine.IDGen, now time.Time, ev plugin.Event) (any, error) {
 	if d.isReplica() {
 		return nil, errNotMain
 	}
 	h := online.Handler{Repo: repo, IDs: ids, Clock: fixedClock{now}, OriginTill: OriginTill,
 		Services: func() ([]online.Service, error) { return sellable(ctx, repo, d) }}
-	reply, err := h.Created(ctx, ev.Payload)
+	apply := h.Created
+	switch ev.Type {
+	case BookingCancelledEvent:
+		apply = h.Cancelled
+	case BookingMoveEvent:
+		apply = h.Move
+	}
+	reply, err := apply(ctx, ev.Payload)
 	if err != nil {
 		return nil, err
 	}

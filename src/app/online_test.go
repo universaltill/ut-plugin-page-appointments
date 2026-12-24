@@ -336,11 +336,13 @@ func TestOnlineNamesMatchTheManifest(t *testing.T) {
 	for _, hk := range m.Hooks {
 		hooks[hk.Event] = true
 	}
-	if !hooks[app.BookingCreatedEvent] || !hooks[app.OnlinePageEvent] || !hooks[app.AvailabilityWantedEvent] {
+	if !hooks[app.BookingCreatedEvent] || !hooks[app.OnlinePageEvent] || !hooks[app.AvailabilityWantedEvent] ||
+		!hooks[app.BookingCancelledEvent] || !hooks[app.BookingMoveEvent] {
 		t.Fatalf("hooks %+v", m.Hooks)
 	}
 	if app.BookingCreatedEvent != app.PluginID+".booking.created" || app.OnlinePageEvent != app.PluginID+".online.page" ||
-		app.AvailabilityWantedEvent != app.PluginID+".availability.wanted" {
+		app.AvailabilityWantedEvent != app.PluginID+".availability.wanted" ||
+		app.BookingCancelledEvent != app.PluginID+".booking.cancelled" || app.BookingMoveEvent != app.PluginID+".booking.move" {
 		t.Fatal("event names differ from the contract")
 	}
 }
@@ -803,5 +805,31 @@ func TestTheCloudCanAskForTheFeedAgain(t *testing.T) {
 	h.Replica = true
 	if _, err := want(); err == nil || puts() != 2 {
 		t.Fatalf("a replica: %v, %d puts", err, puts())
+	}
+}
+
+// The client's own cancel and move (ut-docs#8351): the visit changes, the
+// answer goes back, and the cloud gets a fresh availability at once.
+func TestClientChangesAreAppliedAndPublished(t *testing.T) {
+	r, h := onlineRig(t)
+	r.send(t, app.BookingCreatedEvent, bookingEvent(onlineID, 10, 0))
+	busyAt := func() string { return queued(t, h).Busy[0].Start.UTC().Format("15:04") }
+	if busyAt() != "10:00" {
+		t.Fatalf("busy %+v", queued(t, h).Busy)
+	}
+	if out := r.send(t, app.BookingMoveEvent, map[string]any{"v": 1, "change_id": "c0c00a1b3c4d5e6f708192a3b4c5d6e7", "booking_id": onlineID,
+		"from_starts_at": "2026-01-15T10:00:00Z", "starts_at": "2026-01-15T12:00:00Z", "ends_at": "2026-01-15T12:30:00Z",
+		"resource_id": "st1", "expires_at": "2026-01-14T11:00:00Z"}); out != `{"result":"accepted"}` {
+		t.Fatal(out)
+	}
+	if busyAt() != "12:00" {
+		t.Fatalf("busy after the move %+v", queued(t, h).Busy)
+	}
+	if out := r.send(t, app.BookingCancelledEvent, map[string]any{"v": 1, "change_id": "c1c10a1b3c4d5e6f708192a3b4c5d6e7", "booking_id": onlineID,
+		"starts_at": "2026-01-15T12:00:00Z"}); out != `{"result":"accepted"}` {
+		t.Fatal(out)
+	}
+	if p := queued(t, h); len(p.Busy) != 0 {
+		t.Fatalf("busy after the cancel %+v", p.Busy)
 	}
 }

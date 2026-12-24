@@ -197,8 +197,16 @@ published until ADR-0221 is accepted and the owner enables publishing.
   the Settings page with the lead time and horizon fields. The event
   `<plugin id>.availability.wanted` makes the plugin put the snapshot at
   once: the cloud deleted its copy while its own switch or the plan was off
-  and is on again (ut-docs#8705). Not built yet:
-  client cancel and reschedule, deposits, a notice to staff for a double
+  and is on again (ut-docs#8705). A client's own changes (ut-docs#8351, `src/online/change.go`; the cloud's part is
+  behind a switch that is off): `<plugin id>.booking.cancelled` cancels the
+  visit, also one staff moved, unless it has begun (`visit_started`);
+  `<plugin id>.booking.move` moves it when the new time is free by the same
+  rules as a new online booking, else answers `declined` (`slot_taken`,
+  `changed_by_shop`, `visit_started`, `expired`, `unknown_booking`) and
+  changes nothing. The answer is kept in `online_bookings` under the change's
+  own id. The Settings page has the cut-off (until when a person who booked
+  may do so); it is in the feed (`policy.self_cutoff_min`) only once a
+  manager changed it. Not built yet: deposits, a notice to staff for a double
   booking, the held appointment rows (feed H).
 - `engine.PublicAvailability` (free starts per service and day, vectors in
   `src/engine/testdata/public_availability_v1.json`) is kept for the shared

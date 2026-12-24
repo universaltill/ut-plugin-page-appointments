@@ -238,6 +238,13 @@ func (h *Handler) timeOffDoc(ctx context.Context, locale string) (Document, erro
 	return newDoc(kTitleTimeOff, cs...), nil
 }
 
+// selfCutoffs are the choices for how late a client may change an online
+// booking, in minutes before the visit; -1 = clients must contact the shop.
+var selfCutoffs = []struct {
+	min int
+	key string
+}{{0, "start"}, {120, "h2"}, {240, "h4"}, {720, "h12"}, {1440, "h24"}, {2880, "h48"}, {-1, "never"}}
+
 func (h *Handler) settingsDoc(ctx context.Context) (Document, error) {
 	s, err := h.Repo.Settings(ctx)
 	if err != nil {
@@ -255,6 +262,19 @@ func (h *Handler) settingsDoc(ctx context.Context) (Document, error) {
 	}
 	for _, m := range board.Modes() {
 		names = append(names, Option{Value: string(m), Label: K("appointments.admin.settings.board_names." + string(m))})
+	}
+	cutoff := store.DefaultSelfCutoffMin
+	if s.SelfCutoffMin != nil {
+		cutoff = *s.SelfCutoffMin
+	}
+	cutoffs := []Option{}
+	known := false
+	for _, c := range selfCutoffs {
+		cutoffs = append(cutoffs, Option{Value: num(c.min), Label: K("appointments.admin.settings.self_cutoff." + c.key)})
+		known = known || c.min == cutoff
+	}
+	if !known {
+		cutoffs = append(cutoffs, Option{Value: num(cutoff), Label: L(num(cutoff))})
 	}
 	cs := []Component{
 		paragraph("appointments.admin.settings.intro"),
@@ -287,6 +307,7 @@ func (h *Handler) settingsDoc(ctx context.Context) (Document, error) {
 			Field{Name: "offer_ttl_min", Label: K("appointments.admin.settings.field.offer_ttl"), Kind: "number", Required: true, Value: num(s.OfferTTLMin)},
 			Field{Name: "online_lead_min", Label: K("appointments.admin.settings.field.online_lead"), Kind: "number", Required: true, Value: num(s.Online.LeadMin)},
 			Field{Name: "online_horizon_days", Label: K("appointments.admin.settings.field.online_horizon"), Kind: "number", Required: true, Value: num(s.Online.HorizonDays)},
+			Field{Name: "online_self_cutoff", Label: K("appointments.admin.settings.field.self_cutoff"), Kind: "select", Options: cutoffs, Value: num(cutoff)},
 		))
 	return newDoc(kTitleSettings, cs...), nil
 }

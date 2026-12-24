@@ -265,8 +265,9 @@ func isV2(s engine.Service) bool { return len(s.Segments) > 0 || len(s.Requires)
 // and start, or the reason it cannot be booked. It mirrors the calendar's
 // booking form: the till's own service timing and catalogue price, working
 // hours, breaks, time off, existing bookings (engine.VisitAt) and locked
-// protected times.
-func (h Handler) plan(ctx context.Context, b booking) (engine.Appointment, string, error) {
+// protected times. The visit except, if any, is taken as not there (the one
+// a client moves).
+func (h Handler) plan(ctx context.Context, b booking, except string) (engine.Appointment, string, error) {
 	none := engine.Appointment{}
 	set, err := h.Repo.Settings(ctx)
 	if err != nil {
@@ -329,9 +330,11 @@ func (h Handler) plan(ctx context.Context, b booking) (engine.Appointment, strin
 	if err != nil {
 		return none, "", err
 	}
-	existing := make([]engine.Appointment, len(around))
-	for i, a := range around {
-		existing[i] = a.Appointment
+	existing := make([]engine.Appointment, 0, len(around))
+	for _, a := range around {
+		if a.ID != except {
+			existing = append(existing, a.Appointment)
+		}
 	}
 	req := engine.Request{Services: []engine.Service{svc.Service}, Lines: []engine.Line{line}}
 	slot, ok, err := engine.VisitAt(loc, day, search, req, existing, b.start)
@@ -367,7 +370,7 @@ func (h Handler) request(ctx context.Context, b booking) (string, error) {
 	if (!b.expires.IsZero() && !now.Before(b.expires)) || !b.start.After(now) {
 		return ReasonExpired, nil
 	}
-	cand, reason, err := h.plan(ctx, b)
+	cand, reason, err := h.plan(ctx, b, "")
 	if err != nil || reason != "" {
 		return reason, err
 	}
@@ -387,7 +390,7 @@ func (h Handler) request(ctx context.Context, b booking) (string, error) {
 // beside it with an override event naming the other one, the same flag a
 // manager's forced double booking carries. It reports whether it overlaps.
 func (h Handler) force(ctx context.Context, b booking) (bool, error) {
-	cand, reason, err := h.plan(ctx, b)
+	cand, reason, err := h.plan(ctx, b, "")
 	if err != nil {
 		return false, err
 	}

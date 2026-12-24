@@ -49,6 +49,7 @@ const (
 	MinStepMin     = 5
 	MaxStepMin     = 120
 	MaxLeadMin     = 20160
+	MaxCutoffMin   = 20160
 	DefaultHorizon = 60
 	MaxHorizon     = 180
 	// MaxReleased bounds the released list (ut-cloud bookinghost.MaxReleased).
@@ -111,6 +112,11 @@ type Policy struct {
 	RequestTTLMin      int    `json:"request_ttl_min"`
 	InstantMaxAgeHours int    `json:"instant_max_age_hours"`
 	InstantMinLeadMin  int    `json:"instant_min_lead_min"`
+	// SelfCutoffMin: how long before the visit a client may still cancel or
+	// move it online; -1 = never (ut-docs#8351). Absent while the shop set
+	// none: the cloud then uses its own default, and one that does not know
+	// the field would refuse the whole snapshot.
+	SelfCutoffMin *int `json:"self_cutoff_min,omitempty"`
 }
 
 // ResourceRow is one person who serves. Only the label is ever shown.
@@ -204,6 +210,7 @@ type Input struct {
 	// StepMin, LeadMin and HorizonDays are the shop's slot step and online
 	// rules; out-of-range values are clamped to the contract's bounds.
 	StepMin, LeadMin, HorizonDays int
+	SelfCutoffMin                 *int // nil: the shop set none
 	Currency                      string
 	Resources                     []Resource
 	Services                      []Service
@@ -385,6 +392,10 @@ func Build(in Input) (Projection, error) {
 		if at, ok := in.Moved[id]; ok {
 			p.ReleasedMoved = append(p.ReleasedMoved, MovedRow{ID: id, Start: at.UTC()})
 		}
+	}
+	if in.SelfCutoffMin != nil {
+		c := clamp(*in.SelfCutoffMin, -1, MaxCutoffMin)
+		p.Policy.SelfCutoffMin = &c
 	}
 	for {
 		p.Policy.HorizonDays = horizon

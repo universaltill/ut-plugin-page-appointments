@@ -395,3 +395,26 @@ func TestReleasedIdsAreListedBoundedAndHashed(t *testing.T) {
 		t.Fatalf("%d bytes", len(raw))
 	}
 }
+
+// The clients' cut-off goes up only when the shop set one: a cloud that does
+// not know the field refuses the whole snapshot (ut-docs#8351).
+func TestSelfCutoffIsSentOnlyWhenSet(t *testing.T) {
+	in := shop(t)
+	p, err := Build(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := json.Marshal(p); strings.Contains(string(b), "self_cutoff_min") {
+		t.Fatalf("sent without a setting: %s", b)
+	}
+	for set, want := range map[int]string{0: `"self_cutoff_min":0`, -1: `"self_cutoff_min":-1`, 120: `"self_cutoff_min":120`, 99999: `"self_cutoff_min":20160`} {
+		in.SelfCutoffMin = &set
+		p, err := Build(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if b, _ := json.Marshal(p); !strings.Contains(string(b), want) {
+			t.Errorf("%d: no %s in %s", set, want, b)
+		}
+	}
+}

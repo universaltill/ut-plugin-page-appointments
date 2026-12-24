@@ -1,0 +1,35 @@
+# The client cancels or moves an own online booking (ut-docs#8351, first part)
+
+Branch `feat/8351-booking-self-service`, stacked on `feat/8705-availability-wanted` (PR 14, itself on PR 13).
+Independent review: **pending**.
+
+## What changed
+
+- Two hooks, `<plugin id>.booking.cancelled` and `<plugin id>.booking.move` (`src/online/change.go`). A cancel is a fact
+  (the cloud has already cancelled); a move is a question. A move is checked by the same rules as a new online booking, as
+  if the visit were not there, and written as an ordinary move (`Repository.RescheduleAs`, new row id = the change id).
+  "No" changes nothing in the diary.
+- The answer is stored in `online_bookings` under the change id, with no appointment: a change delivered twice is applied
+  once. No migration.
+- A cancel that arrives before its booking stores a "declined, expired" answer for the booking, which is then never made.
+- Settings page: until when a person who booked may cancel or move online. It is sent (`policy.self_cutoff_min`) only
+  once a manager has chosen something other than the default of 24 hours.
+- `manifest.json`, `scripts/validate.sh`, README, CLAUDE.md, the real-host test. The version stays 0.6.0, not released yet.
+
+## Risks for the reviewer
+
+1. **Release order.** The cloud must know `self_cutoff_min` before a till can send it, or it refuses the whole
+   availability (`invalid_request`). ut-cloud `feat/8351-booking-self-service` first. If 0.6.0 is released before this
+   merges, raise the version here.
+2. A client's move is refused when staff changed the visit in any way the till can see: another time, more than one
+   service, another length. Another person at the same time is not noticed: the move then goes to the person the cloud chose.
+3. A client's cancel follows a visit staff moved to another time. That is intended: the client no longer comes. The
+   shop's late-cancel mark is set by the same rule as at the desk.
+4. The event has actor `online-client`, which is no user of the till. Nothing on the screens looks it up today.
+5. No first name, contact or link reaches the till with these events.
+
+## Tests
+
+Red first: `src/online/change_test.go:40:18: r.h.Cancelled undefined`, `in.SelfCutoffMin undefined`,
+`s.SelfCutoffMin undefined`, `undefined: app.BookingCancelledEvent`; then `TestAdmin_PagesUseTheLabelPack` caught the word
+"clients" in the new label. Full gate and real-host run: see the pull request.

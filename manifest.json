@@ -133,6 +133,14 @@
     {
       "event": "com.universaltill.page-appointments.availability.wanted",
       "action": "availability.wanted"
+    },
+    {
+      "event": "com.universaltill.page-appointments.booking.cancelled",
+      "action": "booking.cancelled"
+    },
+    {
+      "event": "com.universaltill.page-appointments.booking.move",
+      "action": "booking.move"
     }
   ],
   "locales": [

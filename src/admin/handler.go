@@ -485,6 +485,17 @@ func (h *Handler) saveSettings(ctx context.Context, f formValues) error {
 		}
 		*p.dst = n
 	}
+	// The clients' cut-off: the default stays unset until a manager has
+	// chosen another one, so it is not sent to a cloud that may not know it.
+	if _, ok := f.m["online_self_cutoff"]; ok {
+		n, err := f.intv("online_self_cutoff")
+		if err != nil {
+			return err
+		}
+		if n != store.DefaultSelfCutoffMin || cur.SelfCutoffMin != nil {
+			cur.SelfCutoffMin = &n
+		}
+	}
 	return h.Repo.SaveSettings(ctx, cur)
 }
 
