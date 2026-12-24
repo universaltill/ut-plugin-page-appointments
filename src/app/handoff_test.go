@@ -236,7 +236,7 @@ func TestManifestCarriesTheHandoffSeam(t *testing.T) {
 		t.Errorf("version %s", m.Version)
 	}
 	want := map[string]string{"ui.view.ask": "view", "ui.action.ask": "view", "sale.completed": "sale.completed", "customer.erased": "customer.erased",
-		app.BookingCreatedEvent: "booking.created", app.OnlinePageEvent: "online.page"}
+		app.BookingCreatedEvent: "booking.created", app.OnlinePageEvent: "online.page", app.AvailabilityWantedEvent: "availability.wanted"}
 	if len(m.Hooks) != len(want) {
 		t.Errorf("hooks %+v", m.Hooks)
 	}

@@ -336,10 +336,11 @@ func TestOnlineNamesMatchTheManifest(t *testing.T) {
 	for _, hk := range m.Hooks {
 		hooks[hk.Event] = true
 	}
-	if !hooks[app.BookingCreatedEvent] || !hooks[app.OnlinePageEvent] {
+	if !hooks[app.BookingCreatedEvent] || !hooks[app.OnlinePageEvent] || !hooks[app.AvailabilityWantedEvent] {
 		t.Fatalf("hooks %+v", m.Hooks)
 	}
-	if app.BookingCreatedEvent != app.PluginID+".booking.created" || app.OnlinePageEvent != app.PluginID+".online.page" {
+	if app.BookingCreatedEvent != app.PluginID+".booking.created" || app.OnlinePageEvent != app.PluginID+".online.page" ||
+		app.AvailabilityWantedEvent != app.PluginID+".availability.wanted" {
 		t.Fatal("event names differ from the contract")
 	}
 }
@@ -767,5 +768,32 @@ func TestAWithdrawnFeedIsPutAgainOnTheNextTrigger(t *testing.T) {
 	tick()
 	if puts() != 5 {
 		t.Fatalf("an unreadable upload state caused a put: %d", puts())
+	}
+}
+
+// ut-docs#8705: the cloud deleted its copy while its own switch or the plan
+// was off and asks for it again. An unchanged feed is put at once, not after
+// feedFreshness; a till that is off, or a replica, sends nothing.
+func TestTheCloudCanAskForTheFeedAgain(t *testing.T) {
+	r, h := onlineRig(t)
+	puts := func() int { return h.Calls["cloud_snapshot_put"] }
+	want := func() (string, error) {
+		ev, _ := json.Marshal(map[string]any{"id": "e1", "type": app.AvailabilityWantedEvent, "timestamp": r.now.Format(time.RFC3339), "payload": json.RawMessage(`{"v":1}`)})
+		out, err := plugin.Dispatch(r.h, ev, "")
+		return string(out), err
+	}
+	r.send(t, app.TickEvent, map[string]any{})
+	r.now = r.now.Add(time.Minute)
+	if out, err := want(); err != nil || out != `{"result":"ok"}` || puts() != 2 || !queued(t, h).AsOf.Equal(r.now) {
+		t.Fatalf("asked: %q %v, %d puts, want 2", out, err, puts())
+	}
+	h.Settings["online_booking_enabled"] = "false"
+	if _, err := want(); err != nil || puts() != 2 {
+		t.Fatalf("a shop that is off: %v, %d puts", err, puts())
+	}
+	h.Settings["online_booking_enabled"] = "true"
+	h.Replica = true
+	if _, err := want(); err == nil || puts() != 2 {
+		t.Fatalf("a replica: %v, %d puts", err, puts())
 	}
 }

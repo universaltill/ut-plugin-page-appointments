@@ -35,6 +35,9 @@ const Version = "0.6.0"
 const (
 	BookingCreatedEvent = PluginID + ".booking.created"
 	OnlinePageEvent     = PluginID + ".online.page"
+	// AvailabilityWantedEvent: the cloud deleted its copy of the feed while
+	// its own switch or the plan was off, and wants it again (ut-docs#8705).
+	AvailabilityWantedEvent = PluginID + ".availability.wanted"
 )
 
 // Plugin settings a manager sets on the till's plugin settings form (the
@@ -398,6 +401,24 @@ func onOnlinePage(ctx context.Context, d Deps, repo *store.Repository, ev plugin
 		return nil, err
 	}
 	if err := repo.SaveNote(ctx, notePageURL, pageURL(p.URL)); err != nil {
+		return nil, err
+	}
+	return json.RawMessage(`{"result":"ok"}`), nil
+}
+
+// onAvailabilityWanted puts the feed at once, changed or not: the cloud has
+// deleted its copy and asks for it (ut-docs#8705). While online booking is
+// off here nothing is sent; the answer is ok either way, so the cloud does
+// not count a shop that is off as a fault. The payload carries nothing but
+// its version, so a later version asks for the same.
+func onAvailabilityWanted(ctx context.Context, d Deps, repo *store.Repository, now time.Time) (any, error) {
+	if d.isReplica() {
+		return nil, errNotMain
+	}
+	if err := repo.SaveNote(ctx, noteFeedHash, ""); err != nil {
+		return nil, err
+	}
+	if err := publishFeed(ctx, repo, d, now); err != nil {
 		return nil, err
 	}
 	return json.RawMessage(`{"result":"ok"}`), nil

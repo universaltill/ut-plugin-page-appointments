@@ -266,6 +266,16 @@ func TestAppointmentsRealHost_Online_8637(t *testing.T) {
 		t.Fatalf("no link on the settings page: %s", page)
 	}
 
+	// 4a. the cloud deleted its copy and asks for the availability again
+	// (ut-docs#8705): an unchanged feed is queued at once
+	askedBefore := queued()[0].Rev
+	if got := must(id+".availability.wanted", map[string]any{"v": 1}); got != `{"result":"ok"}` {
+		t.Fatalf("availability.wanted reply %s", got)
+	}
+	if rows := queued(); len(rows) != 1 || rows[0].Rev <= askedBefore {
+		t.Fatalf("the ask queued no new feed: %+v", rows)
+	}
+
 	// 4b. cancel from the till (ut-docs#8692): staff cancel the online booking
 	// on the calendar; the same action queues a new feed that lists the
 	// cloud's booking id as released and no longer says the time is busy.

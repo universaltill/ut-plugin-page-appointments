@@ -190,7 +190,10 @@ published until ADR-0221 is accepted and the owner enables publishing.
   nothing. Only a first name reaches the till, never a phone or an email.
   The booking's panel says "Booked online". The event
   `<plugin id>.online.page` brings the shop's page link, shown as text on
-  the Settings page with the lead time and horizon fields. Not built yet:
+  the Settings page with the lead time and horizon fields. The event
+  `<plugin id>.availability.wanted` makes the plugin put the snapshot at
+  once: the cloud deleted its copy while its own switch or the plan was off
+  and is on again (ut-docs#8705). Not built yet:
   client cancel and reschedule, deposits, a notice to staff for a double
   booking, the held appointment rows (feed H).
 - `engine.PublicAvailability` (free starts per service and day, vectors in

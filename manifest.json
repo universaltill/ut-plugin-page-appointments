@@ -129,6 +129,10 @@
     {
       "event": "com.universaltill.page-appointments.online.page",
       "action": "online.page"
+    },
+    {
+      "event": "com.universaltill.page-appointments.availability.wanted",
+      "action": "availability.wanted"
     }
   ],
   "locales": [
