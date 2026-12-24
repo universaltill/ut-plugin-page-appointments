@@ -625,6 +625,7 @@ func (d *DB) Query(_ context.Context, q string, a ...any) ([]byte, error) {
 			if id == "" {
 				continue
 			}
+			first := d.find("appointments", func(x rec) bool { return x["id"] == id })
 			for hop := 0; hop < 1000; hop++ { // follow a move to the live row
 				i := d.find("appointments", func(x rec) bool { return x["supersedes_id"] == id })
 				if i < 0 {
@@ -633,13 +634,13 @@ func (d *DB) Query(_ context.Context, q string, a ...any) ([]byte, error) {
 				id = asStr(d.tables["appointments"][i]["id"])
 			}
 			i := d.find("appointments", func(x rec) bool { return x["id"] == id })
-			if i < 0 {
+			if i < 0 || first < 0 {
 				continue
 			}
 			ap := d.tables["appointments"][i]
 			st, start := asStr(ap["state"]), asInt(ap["start_utc"])
 			if (st == "cancelled_by_client" || st == "cancelled_by_shop" || st == "no_show") && start >= from && start < to {
-				m = append(m, rec{"booking_id": o["booking_id"], "start_utc": start})
+				m = append(m, rec{"booking_id": o["booking_id"], "start_utc": start, "booked_start_utc": d.tables["appointments"][first]["start_utc"]})
 			}
 		}
 		sort.SliceStable(m, func(i, j int) bool {
@@ -654,7 +655,7 @@ func (d *DB) Query(_ context.Context, q string, a ...any) ([]byte, error) {
 		if len(m) > limit {
 			m = m[:limit]
 		}
-		rows = project(m, "booking_id")
+		rows = project(m, "booking_id", "start_utc", "booked_start_utc")
 	case store.SQLGetOnlineBooking, store.SQLOnlineOfAppointment:
 		col := "booking_id"
 		if q == store.SQLOnlineOfAppointment {

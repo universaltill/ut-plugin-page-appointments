@@ -57,7 +57,8 @@ type strictProjection struct {
 		Start      time.Time `json:"start"`
 		End        time.Time `json:"end"`
 	} `json:"busy"`
-	Released []string `json:"released,omitempty"`
+	Released      []string   `json:"released,omitempty"`
+	ReleasedMoved []MovedRow `json:"released_moved,omitempty"`
 }
 
 func decodeStrict(t *testing.T, b []byte) strictProjection {

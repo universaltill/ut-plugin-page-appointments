@@ -203,8 +203,10 @@ const (
 	// stored; each is walked BACK along its supersede chain (a move writes a
 	// new row) to the row the cloud's booking became, which is the one
 	// online_bookings names. A desk booking's chain matches no row there.
+	// start_utc is where the visit stood when it ended, booked_start_utc
+	// where the cloud's booking put it: they differ after a move.
 	// UNION, not UNION ALL, so a broken chain cannot loop. Order: visits
 	// from ?3 (now) on, soonest first, then past ones, most recent first, so
 	// LIMIT ?4 drops the oldest history, never an upcoming time.
-	SQLListReleasedOnline = `WITH RECURSIVE back(start_utc, id, prev) AS (SELECT a.start_utc, a.id, a.supersedes_id FROM appointments a WHERE a.state IN ('cancelled_by_client', 'cancelled_by_shop', 'no_show') AND a.start_utc >= ?1 AND a.start_utc < ?2 AND NOT EXISTS (SELECT 1 FROM appointments s WHERE s.supersedes_id = a.id) UNION SELECT b.start_utc, p.id, p.supersedes_id FROM back b JOIN appointments p ON p.id = b.prev WHERE b.prev <> '') SELECT o.booking_id AS booking_id FROM back b JOIN online_bookings o ON o.appointment_id = b.id ORDER BY b.start_utc < ?3, CASE WHEN b.start_utc >= ?3 THEN b.start_utc ELSE -b.start_utc END, o.booking_id LIMIT ?4`
+	SQLListReleasedOnline = `WITH RECURSIVE back(start_utc, id, prev, own_start) AS (SELECT a.start_utc, a.id, a.supersedes_id, a.start_utc FROM appointments a WHERE a.state IN ('cancelled_by_client', 'cancelled_by_shop', 'no_show') AND a.start_utc >= ?1 AND a.start_utc < ?2 AND NOT EXISTS (SELECT 1 FROM appointments s WHERE s.supersedes_id = a.id) UNION SELECT b.start_utc, p.id, p.supersedes_id, p.start_utc FROM back b JOIN appointments p ON p.id = b.prev WHERE b.prev <> '') SELECT o.booking_id AS booking_id, b.start_utc AS start_utc, b.own_start AS booked_start_utc FROM back b JOIN online_bookings o ON o.appointment_id = b.id ORDER BY b.start_utc < ?3, CASE WHEN b.start_utc >= ?3 THEN b.start_utc ELSE -b.start_utc END, o.booking_id LIMIT ?4`
 )

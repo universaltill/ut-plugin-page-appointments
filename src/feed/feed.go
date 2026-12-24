@@ -151,6 +151,12 @@ type BusyRow struct {
 	End        time.Time `json:"end"`
 }
 
+// MovedRow is a released booking's last time on the till.
+type MovedRow struct {
+	ID    string    `json:"id"`
+	Start time.Time `json:"start"`
+}
+
 // Projection is feed P.
 type Projection struct {
 	Rev           int64         `json:"rev"`
@@ -167,6 +173,10 @@ type Projection struct {
 	// the time again (ut-docs#8692). Absent when there is none, so the
 	// bytes are then what they were before the field existed.
 	Released []string `json:"released,omitempty"`
+	// ReleasedMoved names, for the released visits staff had moved, the time
+	// each stood at when it ended (ut-docs#8696): the cloud knows only the
+	// booked time, and its message to the client must name the right one.
+	ReleasedMoved []MovedRow `json:"released_moved,omitempty"`
 }
 
 // Resource is a shop resource with the label its column shows.
@@ -206,6 +216,8 @@ type Input struct {
 	// (ut-docs#8692). Never a local id: Build drops anything that is not
 	// the cloud's own id shape.
 	Released []string
+	// Moved: the start of those among Released whose visit had been moved.
+	Moved map[string]time.Time
 }
 
 // clean strips control and format characters, trims and clips to max bytes
@@ -369,6 +381,11 @@ func Build(in Input) (Projection, error) {
 	}
 	p.Services = services(in, who)
 	p.Released = released(in.Released)
+	for _, id := range p.Released {
+		if at, ok := in.Moved[id]; ok {
+			p.ReleasedMoved = append(p.ReleasedMoved, MovedRow{ID: id, Start: at.UTC()})
+		}
+	}
 	for {
 		p.Policy.HorizonDays = horizon
 		p.Busy = busy(in, who, listed, horizon)

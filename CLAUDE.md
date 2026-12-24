@@ -120,7 +120,8 @@ writer). Manifest contract: ut-docs `reference/plugin-manifest.md`.
   field to the feed before the cloud knows it). `src/feed` is the pure
   builder of feed P (snapshot `availability`, 256 KiB: staff data, plus
   `released`, the cloud's own booking ids of online visits cancelled or
-  marked no-show on the till, ut-docs#8692, declared `client_ref`; no name,
+  marked no-show on the till, ut-docs#8692, declared `client_ref`, and in
+  `released_moved` the last start of those staff had moved; no name,
   no id of the till's own, no reason). `src/app/online.go` wires it:
   `publishFeed` after every action and on the tick, put only when the
   content hash changed or after six hours (hash and time are notes in the

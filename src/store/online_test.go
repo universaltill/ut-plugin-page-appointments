@@ -186,12 +186,14 @@ func TestOnline_ReleasedListsOnlyOnlineVisitsThatStoppedHolding(t *testing.T) {
 				t.Fatalf("%s -> %s: %v", id, s, err)
 			}
 		}
+		var movedAt map[string]time.Time
 		released := func() string {
 			t.Helper()
-			got, err := e.repo.ReleasedOnline(ctx, at(13, 0, 0), at(14, 9, 0), at(30, 0, 0), 500)
+			got, moved, err := e.repo.ReleasedOnline(ctx, at(13, 0, 0), at(14, 9, 0), at(30, 0, 0), 500)
 			if err != nil {
 				t.Fatal(err)
 			}
+			movedAt = moved
 			return strings.Join(got, " ")
 		}
 		live := mustCreate(t, e, "r1", at(15, 9, 0), "Ann")
@@ -238,6 +240,10 @@ func TestOnline_ReleasedListsOnlyOnlineVisitsThatStoppedHolding(t *testing.T) {
 		if got := released(); got != "c-shop c-client c-moved" {
 			t.Fatalf("after cancelling the moved visit released = %q", got)
 		}
+		// ... with the time it stood at, and only for the visit that moved
+		if len(movedAt) != 1 || !movedAt["c-moved"].Equal(at(16, 14, 0)) {
+			t.Fatalf("moved = %v, want c-moved at its new time", movedAt)
+		}
 		// a no-show stops holding; the manager's correction holds again
 		e.clk.t = at(14, 9, 0)
 		to(absent.ID, engine.NoShow)
@@ -260,7 +266,7 @@ func TestOnline_ReleasedListsOnlyOnlineVisitsThatStoppedHolding(t *testing.T) {
 		}
 		// a full list keeps the soonest upcoming, then the most recent past
 		for limit, want := range map[int]string{2: "c-shop c-client", 4: "c-shop c-client c-moved c-recent", 0: ""} {
-			got, err := e.repo.ReleasedOnline(ctx, at(13, 0, 0), at(14, 9, 0), at(30, 0, 0), limit)
+			got, _, err := e.repo.ReleasedOnline(ctx, at(13, 0, 0), at(14, 9, 0), at(30, 0, 0), limit)
 			if err != nil || strings.Join(got, " ") != want {
 				t.Fatalf("limit %d: %v %v, want %q", limit, got, err, want)
 			}

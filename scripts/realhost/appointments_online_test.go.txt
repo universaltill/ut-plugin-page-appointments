@@ -198,6 +198,10 @@ func TestAppointmentsRealHost_Online_8637(t *testing.T) {
 			End        time.Time `json:"end"`
 		} `json:"busy"`
 		Released []string `json:"released,omitempty"`
+		ReleasedMoved []struct {
+			ID    string    `json:"id"`
+			Start time.Time `json:"start"`
+		} `json:"released_moved,omitempty"`
 	}
 	read := func(raw []byte) projection {
 		t.Helper()

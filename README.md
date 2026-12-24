@@ -147,6 +147,10 @@ published until ADR-0221 is accepted and the owner enables publishing.
   cancelled rows of that window and walks back along a move's chain, so its
   cost does not grow with the shop's history. A desk booking is never listed, and a moved visit is listed only if the row
   it became is cancelled. The field is absent while nothing is released.
+  A listed visit that staff had moved is also in `released_moved` with the
+  time it stood at (`{"id","start"}`): the cloud knows only the booked time,
+  and its message to the client must name the right one. Both lists are held
+  back together.
   The list is part of the content hash, so the put is not held back as
   unchanged. A cloud that does not know the field yet refuses the whole
   snapshot (`invalid_request`) and the till never resends a refused

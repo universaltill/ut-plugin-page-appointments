@@ -173,17 +173,24 @@ func (r *Repository) Occupied(ctx context.Context, from, to time.Time) ([]engine
 // completed or was only moved is not listed; nor is a declined request (it
 // never became a visit). It is what the online feed sends as released
 // (ut-docs#8692).
-func (r *Repository) ReleasedOnline(ctx context.Context, from, now, to time.Time, limit int) ([]string, error) {
+//
+// moved holds, for the listed bookings whose visit stood at another time than
+// the one booked, that time: the cloud knows only the booked one.
+func (r *Repository) ReleasedOnline(ctx context.Context, from, now, to time.Time, limit int) (ids []string, moved map[string]time.Time, err error) {
 	if limit <= 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	rows, err := query(ctx, r.db, SQLListReleasedOnline, from.Unix(), to.Unix(), now.Unix(), limit)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	out := make([]string, 0, len(rows))
+	ids, moved = make([]string, 0, len(rows)), map[string]time.Time{}
 	for _, w := range rows {
-		out = append(out, w.str("booking_id"))
+		id := w.str("booking_id")
+		ids = append(ids, id)
+		if at := w.i64("start_utc"); at != w.i64("booked_start_utc") {
+			moved[id] = time.Unix(at, 0).UTC()
+		}
 	}
-	return out, nil
+	return ids, moved, nil
 }

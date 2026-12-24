@@ -269,7 +269,7 @@ func publishFeed(ctx context.Context, repo *store.Repository, d Deps, now time.T
 	// bookings whose visit stopped holding its time. The list is part of the
 	// content hash, so a cancel is put at once and not held back as
 	// unchanged.
-	if in.Released, err = repo.ReleasedOnline(ctx, now.Add(-releasedPast), now, to, feed.MaxReleased); err != nil {
+	if in.Released, in.Moved, err = repo.ReleasedOnline(ctx, now.Add(-releasedPast), now, to, feed.MaxReleased); err != nil {
 		return err
 	}
 	p, err := feed.Build(in)
@@ -285,7 +285,7 @@ func publishFeed(ctx context.Context, repo *store.Repository, d Deps, now time.T
 			return err
 		}
 		if held {
-			p.Released = nil // a plain feed: availability first, the cancel later
+			p.Released, p.ReleasedMoved = nil, nil // a plain feed: availability first, the cancel later
 		}
 	}
 	hash := feed.Hash(p)

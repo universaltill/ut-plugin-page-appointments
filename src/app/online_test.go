@@ -472,6 +472,9 @@ func TestCancelOnTheTillReleasesTheOnlineBooking(t *testing.T) {
 		}
 	}
 	raw := string(h.CloudQueue["availability"])
+	if strings.Contains(raw, "released_moved") {
+		t.Fatalf("a visit that was not moved names a time: %s", raw)
+	}
 	for _, leak := range []string{"Alex", "Dee", desk.ID, moved.ID, other} {
 		if strings.Contains(raw, leak) {
 			t.Fatalf("the feed carries %q: %s", leak, raw)
@@ -487,6 +490,11 @@ func TestCancelOnTheTillReleasesTheOnlineBooking(t *testing.T) {
 	act("do_cancelc_"+strings.ReplaceAll(moved.ID, "-", "_"), nil)
 	if p := queued(t, h); len(p.Released) != 2 || p.Released[0] != onlineID || p.Released[1] != other {
 		t.Fatalf("released = %v", p.Released)
+	}
+	// The cloud knows only the time that was booked: a cancelled visit that
+	// had been moved names the time it stood at, the other one does not.
+	if raw := string(h.CloudQueue["availability"]); !strings.Contains(raw, `"released_moved":[{"id":"`+other+`","start":"2026-01-15T15:00:00Z"}]`) {
+		t.Fatalf("the moved visit's time is not in the feed: %s", raw)
 	}
 	// past the window (two days after the visit) the ids are dropped
 	r.now = time.Date(2026, 1, 17, 15, 31, 0, 0, time.UTC)
