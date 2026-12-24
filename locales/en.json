@@ -606,6 +606,7 @@
   "appt.cal.till_heading_noname": "Take to till: %s",
   "appointments.admin.settings.online_help": "Online booking: people book a time on your public booking page and it lands on this calendar. Switch it on or off in the Appointments plugin settings of this till (managers only). Below you set how soon and how far ahead a time is offered, and until when a person who booked can cancel or move the booking with the link on their confirmation page. A cancelled time is offered again at once. A move is asked: this till accepts it only when the new time is free, and the old time stays booked until then. That link is not switched on for shops yet.",
   "appointments.admin.settings.online_page": "Your booking page. Copy this link to your website or share it:",
+  "appointments.admin.settings.online_refused": "The cloud did not take the last update of your online booking times. Your booking page may show old times. Contact support if this stays.",
   "appointments.admin.settings.field.online_lead": "Online booking: earliest start, minutes from now (0 to 43200)",
   "appointments.admin.settings.field.self_cutoff": "Online booking: a person who booked can cancel or move the booking online",
   "appointments.admin.settings.self_cutoff.start": "Until the visit starts",

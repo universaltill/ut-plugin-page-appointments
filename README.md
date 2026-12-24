@@ -206,7 +206,12 @@ published until ADR-0221 is accepted and the owner enables publishing.
   changes nothing. The answer is kept in `online_bookings` under the change's
   own id. The Settings page has the cut-off (until when a person who booked
   may do so); it is in the feed (`policy.self_cutoff_min`) only once a
-  manager changed it. Not built yet: deposits, a notice to staff for a double
+  manager changed it and the cloud said it takes the field. The clinic pack
+  marks the feed `policy.special_category`, also only for a cloud that takes
+  it: the cloud lists the optional fields it decodes in `online.page`
+  (`accepts`), because an older cloud refuses the whole upload with a field it
+  does not know. The cut-off is shown on the Settings page only where the cloud
+  takes it, and a refused upload is shown there. Not built yet: deposits, a notice to staff for a double
   booking, the held appointment rows (feed H).
 - `engine.PublicAvailability` (free starts per service and day, vectors in
   `src/engine/testdata/public_availability_v1.json`) is kept for the shared

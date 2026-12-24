@@ -39,7 +39,20 @@ Not run: a till linked to a cloud over the network.
 ## After the legal decision (2026-12-24)
 
 The clinic pack marks feed P with `policy.special_category: true`; the cloud then gives no client link and imports no
-client list (legal record of ut-docs#8351 and #8286). Sent only for that pack. A cloud without the field refuses the whole
-feed of such a shop, which closes its online booking until the cloud part is deployed; other shops are not affected.
+client list (legal record of ut-docs#8351 and #8286). Sent only for that pack. ~~A cloud without the field refuses the whole
+feed of such a shop, which closes its online booking.~~ Wrong (review 2026-12-24, B-M2): a refused upload freezes the
+times the cloud offers for up to 72 hours. Fixed below.
 Red first: `in.SpecialCategory undefined`, `queued(t, h).Policy.SpecialCategory undefined`.
+
+## Fixes after the review of 2026-12-24 (Fable)
+
+- **B-M2.** `self_cutoff_min` and `special_category` go into feed P only after the cloud said it decodes them: the
+  cloud lists them in `online.page` (`accepts`, ut-cloud `feat/8351-booking-self-service`), stored as the note
+  `cloud_accepts`. An older cloud sends no list, so nothing new reaches it. The upload's answer cannot carry the list:
+  core passes the plugin only a refusal code (`cloud_records_status`). A refused upload is shown on the Settings page
+  (`appointments.admin.settings.online_refused`). The cut-off is offered there only where the cloud takes it. Red first:
+  `sent before the cloud took them`, `the cut-off is offered before the cloud takes it`.
+- Release order is therefore no longer a hard condition for the feed: a till with this plugin works with an older
+  cloud. The client's link itself still needs the cloud part, which also checks the plugin version (0.6.0) before it
+  gives a link.
 

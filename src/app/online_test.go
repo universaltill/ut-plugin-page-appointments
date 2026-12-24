@@ -848,6 +848,7 @@ func TestTheClinicPackMarksTheFeed(t *testing.T) {
 	if err := repo.SaveSettings(ctx, set); err != nil {
 		t.Fatal(err)
 	}
+	tellAccepts(t, r)
 	r.send(t, app.TickEvent, map[string]any{})
 	if queued(t, h).Policy.SpecialCategory {
 		t.Fatal("a barber is marked")
@@ -859,5 +860,75 @@ func TestTheClinicPackMarksTheFeed(t *testing.T) {
 	r.send(t, app.TickEvent, map[string]any{})
 	if !queued(t, h).Policy.SpecialCategory {
 		t.Fatal("a clinic is not marked")
+	}
+}
+
+// tellAccepts is the cloud's online.page with the optional feed fields it
+// decodes.
+func tellAccepts(t *testing.T, r *rig, accepts ...string) {
+	t.Helper()
+	if accepts == nil {
+		accepts = []string{"self_cutoff_min", "special_category"}
+	}
+	key := strings.Repeat("cd", 16)
+	if out := r.send(t, app.OnlinePageEvent, map[string]any{"v": 1, "public_key": key, "url": "https://booking.universaltill.com/" + key, "accepts": accepts}); out != `{"result":"ok"}` {
+		t.Fatalf("reply %s", out)
+	}
+}
+
+// Review of 2026-12-24 (B-M2): an optional feed field goes to the cloud only
+// after the cloud said it decodes it; an older cloud refuses the whole upload
+// and the diary it offers from freezes.
+func TestOptionalFieldsWaitUntilTheCloudTakesThem(t *testing.T) {
+	r, h := onlineRig(t)
+	repo := store.New(r.db, nil, nil, "main")
+	ctx := context.Background()
+	set, err := repo.Settings(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cut := 60
+	set.LabelPack, set.SelfCutoffMin = "clinic", &cut
+	if err := repo.SaveSettings(ctx, set); err != nil {
+		t.Fatal(err)
+	}
+	r.send(t, app.TickEvent, map[string]any{})
+	if p := queued(t, h); p.Policy.SelfCutoffMin != nil || p.Policy.SpecialCategory {
+		t.Fatalf("sent before the cloud took them: %+v", p.Policy)
+	}
+	tellAccepts(t, r, "special_category")
+	r.send(t, app.TickEvent, map[string]any{})
+	if p := queued(t, h); p.Policy.SelfCutoffMin != nil || !p.Policy.SpecialCategory {
+		t.Fatalf("only special_category: %+v", p.Policy)
+	}
+	tellAccepts(t, r)
+	r.send(t, app.TickEvent, map[string]any{})
+	if p := queued(t, h); p.Policy.SelfCutoffMin == nil || *p.Policy.SelfCutoffMin != 60 {
+		t.Fatalf("both: %+v", p.Policy)
+	}
+}
+
+// The cut-off setting is shown only where the cloud takes it, and an upload
+// the cloud refused is shown to the shop.
+func TestTheSettingsPageFollowsTheCloud(t *testing.T) {
+	cloud := &refusingCloud{}
+	r, _ := onlineRigWith(t, cloud)
+	settings := func() string {
+		return r.send(t, "ui.view.ask", map[string]any{"view": "appointments.settings", "locale": "en",
+			"operator": map[string]any{"user_id": "u1", "role": "manager"}})
+	}
+	if strings.Contains(settings(), "online_self_cutoff") {
+		t.Fatal("the cut-off is offered before the cloud takes it")
+	}
+	tellAccepts(t, r)
+	if !strings.Contains(settings(), "online_self_cutoff") {
+		t.Fatal("the cut-off is missing")
+	}
+	if strings.Contains(settings(), "appointments.admin.settings.online_refused") {
+		t.Fatal("a refusal shown without one")
+	}
+	cloud.refusal = "invalid_request"
+	if !strings.Contains(settings(), "appointments.admin.settings.online_refused") {
+		t.Fatalf("the refused upload is not shown: %s", settings())
 	}
 }

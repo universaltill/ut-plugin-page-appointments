@@ -68,6 +68,13 @@ type Handler struct {
 	// OnlinePage is the shop's public booking page link (ut-docs#8637), ""
 	// when there is none to show; nil shows none. It is drawn as text.
 	OnlinePage func() string
+	// CloudTakes reports whether the cloud said it decodes an optional field
+	// of the availability upload (online.page "accepts"); nil = none. The
+	// clients' cut-off is offered only where it does (review 2026-12-24).
+	CloudTakes func(field string) bool
+	// UploadRefused is the code the cloud last refused the availability
+	// upload with, "" when it was not refused; nil = not known.
+	UploadRefused func() string
 }
 
 // Error codes shown to the operator; each has a key

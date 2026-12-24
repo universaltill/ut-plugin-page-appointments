@@ -236,7 +236,12 @@ func answer(ctx context.Context, d Deps, repo *store.Repository, proc *checkout.
 		}
 		return ans, nil
 	}
-	h := &admin.Handler{Repo: repo, NewID: ids, Prices: prices(d), Names: names(d), OnlinePage: onlinePage(ctx, d, repo)}
+	h := &admin.Handler{Repo: repo, NewID: ids, Prices: prices(d), Names: names(d), OnlinePage: onlinePage(ctx, d, repo),
+		CloudTakes: func(f string) bool {
+			takes, err := cloudTakes(ctx, repo)
+			return err == nil && takes(f)
+		},
+		UploadRefused: uploadRefused(d)}
 	op := toAdminOperator(p.Operator)
 	var (
 		resp admin.Response

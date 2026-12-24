@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -64,7 +65,13 @@ const (
 	noteReleasedHold = "feed_released_hold"
 	notePageKey      = "online_public_key"
 	notePageURL      = "online_url"
+	// noteCloudAccepts: the optional feed fields the cloud said it decodes
+	// (online.page "accepts"), comma-separated (review 2026-12-24).
+	noteCloudAccepts = "cloud_accepts"
 )
+
+// optionalFields are the feed fields sent only to a cloud that takes them.
+var optionalFields = []string{"self_cutoff_min", "special_category"}
 
 // feedFreshness: an unchanged feed is put again after this long, so the
 // cloud knows the till is alive (it stops offering times after 72 hours).
@@ -248,9 +255,21 @@ func publishFeed(ctx context.Context, repo *store.Repository, d Deps, now time.T
 	if err != nil {
 		return err
 	}
+	takes, err := cloudTakes(ctx, repo)
+	if err != nil {
+		return err
+	}
 	in := feed.Input{Now: now, Zone: zone, ZoneName: set.ShopZone, Version: Version, Mode: strings.Trim(d.setting(SettingOnlineMode), `"`),
-		StepMin: set.SlotStepMin, LeadMin: set.Online.LeadMin, HorizonDays: set.Online.HorizonDays, SelfCutoffMin: set.SelfCutoffMin,
-		SpecialCategory: labels.Get(set.LabelPack).SpecialCategory, Currency: set.Currency}
+		StepMin: set.SlotStepMin, LeadMin: set.Online.LeadMin, HorizonDays: set.Online.HorizonDays, Currency: set.Currency}
+	// An older cloud decodes strictly and refuses the whole upload with a
+	// field it does not know: such a field goes only to a cloud that said it
+	// takes it (review 2026-12-24, B-M2).
+	if takes("self_cutoff_min") {
+		in.SelfCutoffMin = set.SelfCutoffMin
+	}
+	if takes("special_category") {
+		in.SpecialCategory = labels.Get(set.LabelPack).SpecialCategory
+	}
 	for _, r := range recs {
 		in.Resources = append(in.Resources, feed.Resource{Resource: r.Resource, Label: r.DisplayName})
 	}
@@ -404,12 +423,22 @@ func onOnlinePage(ctx context.Context, d Deps, repo *store.Repository, ev plugin
 		return nil, errNotMain
 	}
 	var p struct {
-		V         int    `json:"v"`
-		PublicKey string `json:"public_key"`
-		URL       string `json:"url"`
+		V         int      `json:"v"`
+		PublicKey string   `json:"public_key"`
+		URL       string   `json:"url"`
+		Accepts   []string `json:"accepts"`
 	}
 	if err := json.Unmarshal(ev.Payload, &p); err != nil || p.V != 1 || !pageKeyRe.MatchString(p.PublicKey) {
 		return nil, fmt.Errorf("appointments: bad online page event")
+	}
+	var takes []string
+	for _, f := range optionalFields {
+		if slices.Contains(p.Accepts, f) {
+			takes = append(takes, f)
+		}
+	}
+	if err := repo.SaveNote(ctx, noteCloudAccepts, strings.Join(takes, ",")); err != nil {
+		return nil, err
 	}
 	if err := repo.SaveNote(ctx, notePageKey, p.PublicKey); err != nil {
 		return nil, err
@@ -440,6 +469,28 @@ func onAvailabilityWanted(ctx context.Context, d Deps, repo *store.Repository, n
 
 // onlinePage reads the stored link for the Settings page ("" none, or while
 // online booking is off).
+// cloudTakes reads which optional feed fields the cloud said it decodes.
+func cloudTakes(ctx context.Context, repo *store.Repository) (func(string) bool, error) {
+	v, err := repo.Note(ctx, noteCloudAccepts)
+	if err != nil {
+		return nil, err
+	}
+	got := strings.Split(v, ",")
+	return func(f string) bool { return v != "" && slices.Contains(got, f) }, nil
+}
+
+// uploadRefused is the code the cloud last refused the feed with, for the
+// settings page; "" when it was not refused or it cannot be read.
+func uploadRefused(d Deps) func() string {
+	return func() string {
+		cr, ok := d.Cloud.(CloudRefusals)
+		if !ok || !d.onlineOn() {
+			return ""
+		}
+		return cr.LastRefusal(feed.Name)
+	}
+}
+
 func onlinePage(ctx context.Context, d Deps, repo *store.Repository) func() string {
 	return func() string {
 		if !d.onlineOn() {

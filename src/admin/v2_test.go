@@ -265,6 +265,7 @@ func TestSettings_OnlinePageLink(t *testing.T) {
 // stored until a manager changes it, so nothing new goes to the cloud.
 func TestSelfCutoffSetting(t *testing.T) {
 	h, repo := newHandler(t)
+	h.CloudTakes = func(f string) bool { return f == "self_cutoff_min" } // the cloud takes it
 	b, _ := json.Marshal(view(t, h, admin.ViewSettings, ""))
 	if !strings.Contains(string(b), `"name":"online_self_cutoff"`) {
 		t.Fatal("the form lacks online_self_cutoff")
