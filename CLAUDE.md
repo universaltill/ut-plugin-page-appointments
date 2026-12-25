@@ -36,6 +36,9 @@ writer). Manifest contract: ut-docs `reference/plugin-manifest.md`.
   `calpref:<user>`). There is no day list (removed, owner 2026-12-16): the
   walk-in queue is on the Walk-ins and waiting list page (`waitlist.go`,
   `walkinsDocument`); `view=list` and `day_`/`today` just draw the calendar.
+  The month never reads its visits in full: `Store.Month` (`src/store/month.go`)
+  has the database count them per day and person and hand out the few lines
+  each day shows (ut-docs#8351). A new month feature must stay inside that.
   One booking's length: `length.go` (panel stepper, grid drag via
   `resize_action`, `engine.Resized` + `engine.LongestVisit`). Who does what:
   `engine.DoneBy`, admin page `appointments.whodoes` (`src/admin/services.go`).
@@ -75,6 +78,11 @@ writer). Manifest contract: ut-docs `reference/plugin-manifest.md`.
   (pure over interfaces). `src/adapter` implements `calendar.Store` and
   `checkout.Store` on the repository (crash-safe write order: the host has no
   transaction).
+- The till starts the plugin anew for every ask, so start-up work and
+  reflection are paid on each tap: patterns are `src/lazyre` (compiled when
+  first used, guard test), rows and texts are read, and the calendar's answer
+  is written, by `src/flat` (a subset; anything else falls back to
+  encoding/json, and tests and fuzzing hold the two equal).
 - `src/hostdb` (db_exec/db_query), `src/hostview` (view_query) — the only
   code that calls host functions, through the Go guest SDK. `src/app` routes
   events (`ui.view.ask`, `ui.action.ask`, `sale.completed`, the schedule
@@ -176,7 +184,8 @@ package). Run it before every push. CI re-runs it on GitHub-hosted runners
 only; it is not the test runner.
 
 `scripts/realhost.sh <till checkout>` is the real-host run (needs the till
-repo; not part of verify.sh).
+repo; not part of verify.sh). `scripts/realhost-slow.sh` estimates the calendar
+views on a slow till (Docker, a share of one CPU); the host gives a view 2 s.
 
 ## Release
 Merging a new `manifest.json` version to main releases it:

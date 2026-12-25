@@ -44,7 +44,8 @@ func TestPatternsAreLazyAndCompile(t *testing.T) {
 		t.Errorf("found %d lazy patterns, want at least 18", n)
 	}
 	re := lazyre.New(`^a+$`)
-	if !re.Get().MatchString("aa") || re.Get().MatchString("b") || re.Get() != re.Get() {
+	first := re.Get()
+	if !first.MatchString("aa") || first.MatchString("b") || re.Get() != first {
 		t.Error("a lazy pattern does not match as its regexp, or is compiled twice")
 	}
 }

@@ -249,6 +249,7 @@ func TestAppointmentsRealHost_Overlap_8351(t *testing.T) {
 	}
 	apptBusyShop(h)
 	if ready := os.Getenv("APPT_SLOW_READY"); ready != "" {
+		measure("FULL SPEED, 30 visits and a double booking on every day", 4)
 		// scripts/realhost-slow.sh: the shop is built at full speed; wait
 		// until the CPU is limited, then measure. The host's deadline is
 		// lifted so that a view that is too slow is measured, not cut off.
