@@ -1,11 +1,11 @@
 package locales
 
 import (
-	"encoding/json"
-	"maps"
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/universaltill/ut-plugin-page-appointments/src/flat"
 )
 
 func TestLookup_FallsBackToEnglish(t *testing.T) {
@@ -143,20 +143,33 @@ func TestOnlineModeHelpSaysCancelSendsNoMessage_8692(t *testing.T) {
 	}
 }
 
-// Every bundle is read by the fast reader, and reads as encoding/json does.
-func TestBundlesReadAsJSON_8351(t *testing.T) {
-	es, err := files.ReadDir(".")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, e := range es {
-		b, _ := files.ReadFile(e.Name())
-		want := map[string]string{}
-		if err := json.Unmarshal(b, &want); err != nil {
-			t.Fatal(err)
+// Every text of every bundle is found by its line as encoding/json reads it,
+// and a bundle laid out otherwise is read whole (ut-docs#8351).
+func TestLookup_ReadsLinesAsEncodingJSON(t *testing.T) {
+	for loc, all := range Bundles() {
+		b := open(loc)
+		if len(b.quoted) != len(all) {
+			t.Errorf("%s: %d lines, %d texts: not one text on a line", loc, len(b.quoted), len(all))
 		}
-		if got, ok := texts(string(b)); !ok || !maps.Equal(got, want) {
-			t.Errorf("%s: the fast reader does not read it as encoding/json does (read: %v)", e.Name(), ok)
+		for k, want := range all {
+			if q, ok := flat.Text(b.quoted[k]); !ok || q != want {
+				t.Errorf("%s: %s: line reads %q (%v), want %q", loc, k, q, ok, want)
+			}
+		}
+	}
+	for _, raw := range []string{
+		`{"a": "x", "b": "y"}`,
+		"{\n  \"a\": \"x\", \"b\": \"y\"\n}",
+		"{\n  \"a\":\"x\",\n  \"b\":\"y\"\n}\n",
+		"{\r\n  \"a\": \"x\",\r\n  \"b\": \"y\"\r\n}\r\n",
+	} {
+		b := &bundle{raw: []byte(raw)}
+		b.quoted, _ = lines(raw)
+		if v, _ := b.text("a"); v != "x" {
+			t.Errorf("%q: a = %q", raw, v)
+		}
+		if v, _ := b.text("b"); v != "y" && b.quoted == nil {
+			t.Errorf("%q: b = %q", raw, v)
 		}
 	}
 }

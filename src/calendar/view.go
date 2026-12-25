@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 
+	"github.com/universaltill/ut-plugin-page-appointments/src/flat"
 	"github.com/universaltill/ut-plugin-page-appointments/src/lazyre"
 	"github.com/universaltill/ut-plugin-page-appointments/src/store"
 )
@@ -22,7 +23,7 @@ const (
 
 // Component is one view-document component. The view format refuses unknown
 // fields, so builders below are the only place that spells them.
-type Component map[string]any
+type Component = flat.Map
 
 // Document is a v1 view document.
 type Document struct {

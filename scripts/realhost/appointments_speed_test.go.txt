@@ -1,0 +1,220 @@
+package plugins
+
+// How long the calendar takes in the engine an Android till uses (wazero's
+// interpreter: wazero chooses it itself where it has no compiler) and in the
+// one of the other tills, for shops of three sizes (ut-docs#8351). It works
+// with any version of the plugin, so versions can be compared:
+//
+//	APPT_ARTIFACT=... APPT_SPEED=1 go test ./internal/plugins -run TestAppointmentsRealHost_Speed_8351 -v
+//
+// The times are this machine's. scripts/realhost-speed.sh scales them to the
+// recorded tablet. The deadline is lifted, so a slow view is measured, not cut.
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+	_ "time/tzdata"
+
+	"github.com/tetratelabs/wazero"
+	"github.com/tetratelabs/wazero/imports/wasi_snapshot_preview1"
+
+	"github.com/universaltill/universal-till/internal/db/plugindb"
+)
+
+func TestAppointmentsRealHost_Speed_8351(t *testing.T) {
+	if os.Getenv("APPT_SPEED") == "" {
+		t.Skip("APPT_SPEED is not set")
+	}
+	engines := []struct {
+		name string
+		cfg  wazero.RuntimeConfig
+	}{{"interpreter", wazero.NewRuntimeConfigInterpreter()}, {"compiler", wazero.NewRuntimeConfig()}}
+	for _, shop := range []struct {
+		name          string
+		staff, visits int
+		double        bool
+	}{
+		{"normal shop, 1 person, 8 visits a day", 1, 8, false},
+		{"normal shop, 3 people, 8 visits a day", 3, 8, false},
+		{"busy shop, 3 people, 30 visits and a double booking a day", 3, 30, true},
+	} {
+		h := newApptEv(t)
+		h.install()
+		date := apptSpeedShop(h, shop.staff, shop.visits, shop.double)
+		for _, e := range engines {
+			w := apptEngine(h, e.cfg)
+			for _, mode := range []string{"day", "week", "month"} {
+				body, _ := json.Marshal(map[string]any{"view": "appointments.day", "locale": "en",
+					"params": map[string]string{"view": mode, "date": date, "staff": "all"}})
+				var took []time.Duration
+				var out json.RawMessage
+				for i := 0; i < 5; i++ {
+					start := time.Now()
+					var err error
+					if out, err = w.HandleEvent(h.ctx, h.id, Event{ID: "ev", Type: "ui.view.ask", Timestamp: time.Now(), Payload: body}); err != nil {
+						t.Fatalf("%s, %s, %s: %v", e.name, shop.name, mode, err)
+					}
+					took = append(took, time.Since(start))
+				}
+				want := "time_grid"
+				if mode == "month" {
+					want = "month_grid"
+				}
+				if !strings.Contains(string(out), `"`+want+`"`) || !strings.Contains(string(out), "Kim") {
+					t.Fatalf("%s, %s: not the calendar with its visits: %.300s", shop.name, mode, out)
+				}
+				sort.Slice(took, func(i, j int) bool { return took[i] < took[j] })
+				t.Logf("SPEED|%s|%s|%s|%d|%d|%d", e.name, shop.name, mode, took[2].Milliseconds(), took[4].Milliseconds(), len(out))
+			}
+			w.Close(h.ctx)
+		}
+	}
+}
+
+// apptEngine is the till's plugin runtime on the given engine, with the plugin
+// loaded and a deadline out of the way.
+func apptEngine(h *apptEv, cfg wazero.RuntimeConfig) *WasmRuntime {
+	h.t.Helper()
+	w := NewWasmRuntime(h.t.TempDir())
+	w.timeout = 5 * time.Minute
+	rt := wazero.NewRuntimeWithConfig(h.ctx, cfg.WithCloseOnContextDone(true).WithMemoryLimitPages(wasmMemoryLimitPages))
+	wasi_snapshot_preview1.MustInstantiate(h.ctx, rt)
+	if err := instantiateHostModule(h.ctx, rt); err != nil {
+		h.t.Fatal(err)
+	}
+	w.mu.Lock()
+	old := w.rt
+	w.rt, w.db = rt, h.database.DB
+	w.mu.Unlock()
+	_ = old.Close(h.ctx)
+	if err := w.load(context.Background(), h.id, "1.0.0", h.wasm); err != nil {
+		h.t.Fatal(err)
+	}
+	return w
+}
+
+// A booking is saved, and then the calendar is drawn, in one ask. This says
+// how long each part takes, and what is left when the deadline falls between
+// them: the visit is saved, but the till is told the ask failed.
+func TestAppointmentsRealHost_SavedThenCut_8351(t *testing.T) {
+	if os.Getenv("APPT_SPEED") == "" {
+		t.Skip("APPT_SPEED is not set")
+	}
+	h := newApptEv(t)
+	h.install()
+	date := apptSpeedShop(h, 3, 30, true)
+	w := apptEngine(h, wazero.NewRuntimeConfigInterpreter())
+	defer w.Close(h.ctx)
+	day, _ := time.Parse("2006-01-02", date)
+	last := ""
+	book := func(i int, name string) error { // from the calendar, so that is drawn again
+		at := time.Date(day.Year(), day.Month(), day.Day()+i/4, 14+i%4/2, 30*(i%2), 0, 0, h.loc)
+		body, _ := json.Marshal(map[string]any{"view": "appointments.day", "action": "k_create", "locale": "en", "form": map[string]any{
+			"staff": h.staff, "service": "cut", "date": at.Format("2006-01-02"), "first_name": name, "time": at.UTC().Format(time.RFC3339)}})
+		out, err := w.HandleEvent(h.ctx, h.id, Event{ID: "ev", Type: "ui.action.ask", Timestamp: time.Now(), Payload: body})
+		last = string(out)
+		return err
+	}
+	saved := func(name string) bool {
+		return h.count(`SELECT count(*) FROM appointments WHERE client_first_name = '`+name+`'`) == 1
+	}
+	start := time.Now()
+	if err := book(0, "Whole"); err != nil || !saved("Whole") || !strings.Contains(last, `"time_grid"`) {
+		t.Fatalf("not booked, or not back on the calendar: %v %.600s", err, last)
+	}
+	whole := time.Since(start)
+	for i := 1; i <= 20; i++ {
+		name := "Cut" + string(rune('a'+i)) // a name has no digits
+		w.timeout = whole * time.Duration(i) / 20
+		err := book(i, name)
+		if saved(name) {
+			t.Logf("SAVED|a new booking takes %d ms; it is saved within %d ms; the till is then told: %v", whole.Milliseconds(), w.timeout.Milliseconds(), err)
+			return
+		}
+	}
+	t.Fatalf("never saved: %.600s", last)
+}
+
+// apptSpeedShop is a shop with 12 services everyone does, open 09-17 every
+// day, and visits spread over its people from 09:00. The answer is a day whose
+// whole week is still to come: only then are free times searched on every day.
+func apptSpeedShop(h *apptEv, staff, visits int, double bool) string {
+	h.t.Helper()
+	h.setup()
+	for _, n := range []string{"Ben", "Cai"}[:staff-1] {
+		h.act("appointments.resources", "save_resource", map[string]any{"resource": "_new", "name": n, "kind": "staff", "status": "active"})
+	}
+	for i := 1; i < 12; i++ {
+		sku := "svc" + strconv.Itoa(i)
+		if _, err := h.database.DB.Exec(`INSERT INTO items(id, sku, name, base_price, is_active) VALUES(?,?,?, 2500, 1)`, "itm-"+sku, sku, "Service "+strconv.Itoa(i)); err != nil {
+			h.t.Fatal(err)
+		}
+		h.act("appointments.services", "save_service", map[string]any{"sku": sku, "duration_min": strconv.Itoa(30 + 15*(i%5)), "buffer_min": "0", "all_resources": true, "active": true})
+	}
+	d, err := sql.Open("sqlite", "file:"+filepath.Join(h.root, "plugin-data", h.id, plugindb.DBFileName)+"?mode=rw&_pragma=busy_timeout(5000)")
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	defer d.Close()
+	d.SetMaxOpenConns(1) // one connection holds the transaction
+	exec := func(q string, a ...any) {
+		h.t.Helper()
+		if _, err := d.Exec(q, a...); err != nil {
+			h.t.Fatalf("%s: %v", q, err)
+		}
+	}
+	exec(`INSERT OR IGNORE INTO working_hours (resource_id, weekday, start_min, end_min) SELECT r.id, w.weekday, w.start_min, w.end_min FROM resources r, working_hours w WHERE w.resource_id = ?`, h.staff)
+	var people []string
+	rows, err := d.Query(`SELECT id FROM resources ORDER BY display_name`)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			h.t.Fatal(err)
+		}
+		people = append(people, id)
+	}
+	rows.Close()
+	if n := h.count(`SELECT count(*) FROM services WHERE active = 1`); len(people) != staff || n != 12 {
+		h.t.Fatalf("%d people, %d services", len(people), n)
+	}
+	n := 0
+	put := func(person string, start time.Time, beside string) string {
+		n++
+		id := fmt.Sprintf("00000000-0000-4000-8000-%012d", n)
+		exec(`INSERT INTO appointment_lines (appointment_id, line_no, sku, name_snapshot, qty, amount_minor, duration_min, buffer_min, segments) VALUES (?, 1, 'cut', 'Haircut', 1, 2500, 30, 0, '')`, id)
+		exec(`INSERT INTO appointments (id, origin_till_id, source, resource_id, start_utc, end_utc, buffer_min, walk_in, state, client_first_name, currency, created_at) VALUES (?, 'main', 'own', ?, ?, ?, 0, 0, 'booked', 'Kim', 'GBP', 1)`,
+			id, person, start.Unix(), start.Add(30*time.Minute).Unix())
+		exec(`INSERT INTO appointment_events (id, appointment_id, at, kind, to_state) VALUES (?, ?, 1, 'state_change', 'booked')`, id+"-s", id)
+		if beside != "" {
+			exec(`INSERT INTO appointment_events (id, appointment_id, at, actor_user_id, kind, from_state, to_state, reason, conflicting_ids) VALUES (?, ?, 1, 'u1', 'conflict_override', 'booked', 'booked', 'Twins together', ?)`,
+				id+"-o", id, `["`+beside+`"]`)
+		}
+		return id
+	}
+	now := time.Now().In(h.loc)
+	shown := now.AddDate(0, 0, 8-(int(now.Weekday())+6)%7) // Tuesday of next week
+	exec(`BEGIN`)
+	for i := -45; i < 60; i++ {
+		for v := 0; v < visits; v++ {
+			at := time.Date(shown.Year(), shown.Month(), shown.Day()+i, 9, 30*(v/staff), 0, 0, h.loc)
+			id := put(people[v%staff], at, "")
+			if double && v == 0 {
+				put(people[0], at, id)
+			}
+		}
+	}
+	exec(`COMMIT`)
+	return shown.Format("2006-01-02")
+}

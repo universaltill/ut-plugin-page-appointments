@@ -2,7 +2,9 @@ package calendar
 
 import (
 	"fmt"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -260,12 +262,26 @@ func (e *env) leadStaffAll() []Staff {
 	return out
 }
 
+// slotStamp is at.Format(rowKeyTime) for a UTC time of a year of four digits.
+func slotStamp(at time.Time) string {
+	y, mo, d := at.Date()
+	h, mi, _ := at.Clock()
+	n := ((((int64(y)*100+int64(mo))*100+int64(d))*100+int64(h))*100 + int64(mi))
+	return strconv.FormatInt(n, 10)
+}
+
 // toneOf is a person's colour (1..8), stable in name order.
 func (e *env) toneOf(id string) int {
-	for i, st := range e.leadStaffAll() {
-		if st.ID == id {
-			return i%tones + 1
+	if e.tones == nil {
+		e.tones = map[string]int{}
+		for i, st := range e.leadStaffAll() {
+			if _, ok := e.tones[st.ID]; !ok {
+				e.tones[st.ID] = i%tones + 1
+			}
 		}
+	}
+	if n, ok := e.tones[id]; ok {
+		return n
 	}
 	return tones
 }
@@ -609,31 +625,25 @@ func (e *env) timeGrid(s calState, people []Staff, bs, all []Booking) (Component
 		}
 	}
 	from, to := e.calRange(s)
-	// slotRules reads a day's blocks to a day past its end: read that reach
-	// for the whole range once.
-	reach, err := e.protectedBlocks(from, to.Add(24*time.Hour))
+	// Time kept for a type is only drawn: staff may book it.
+	blocks, err := e.protectedBlocks(from, to)
 	if err != nil {
 		return nil, err
 	}
-	var blocks []engine.ProtectedBlock
-	for _, b := range reach {
-		if b.Start.Before(to) && from.Before(b.End) {
-			blocks = append(blocks, b)
-		}
-	}
 	m := buildGridModel(e.loc, cols, bs, blocks, e.policy.SlotStepMin, e.now)
-	free := map[int]map[string]map[int64]bool{} // column -> person -> start
-	days := map[engine.Date]slotDay{}           // each date built once from the range
+	free := map[int]map[string]map[int64]bool{}       // column -> person -> start
+	searches := map[engine.Date]*engine.StartSearch{} // each date built once from the range
+	visits := layVisits(all)
 	for ci, c := range m.Cols {
 		if before(c.date, e.today()) {
 			continue
 		}
-		day, ok := days[c.date]
+		search, ok := searches[c.date]
 		if !ok {
-			day = e.dayFrom(c.date, all, reach)
-			days[c.date] = day
+			search = e.startSearch(c.date, visits)
+			searches[c.date] = search
 		}
-		fs, err := e.freeStartsIn(day, c.people, s.svc)
+		fs, err := e.freeStartsIn(search, c.people, s.svc)
 		if err != nil {
 			return nil, err
 		}
@@ -686,8 +696,9 @@ func (e *env) gridComponent(s calState, m gridModel, free map[int]map[string]map
 			shades = append(shades, x)
 		}
 		for _, b := range c.blocks {
-			x := Component{"col": ci, "from": b.from, "to": b.to, "title": Lit(e.clientName(b.b)),
-				"time": Lit(e.ltr(e.hm(b.b.Start) + "–" + e.hm(b.b.End))), "tone": e.toneOf(b.b.ResourceID)}
+			x := make(Component, 12) // sized, so that it does not grow
+			x["col"], x["from"], x["to"], x["title"] = ci, b.from, b.to, Lit(e.clientName(b.b))
+			x["time"], x["tone"] = Lit(e.ltr(e.hm(b.b.Start)+"–"+e.hm(b.b.End))), e.toneOf(b.b.ResourceID)
 			sub := e.serviceNames(b.b)
 			if !c.perPerson && len(c.people) > 1 {
 				sub = e.staffName(b.b.ResourceID) + " · " + sub
@@ -727,12 +738,14 @@ func (e *env) gridComponent(s calState, m gridModel, free map[int]map[string]map
 		// free slots: the engine's starts, on the grid's step, not past
 		soon := ceilMinute(e.now)
 		taken := map[int]bool{}
+		weekday := e.weekday(c.date) + " " + fmt.Sprint(c.date.D) + " "
 		for _, p := range c.people {
+			person := ".s" + token(p.ID)
 			starts := make([]int64, 0, len(free[ci][p.ID]))
 			for u := range free[ci][p.ID] {
 				starts = append(starts, u)
 			}
-			sort.Slice(starts, func(i, j int) bool { return starts[i] < starts[j] })
+			slices.Sort(starts)
 			for _, u := range starts {
 				at := time.Unix(u, 0).UTC()
 				pos := m.pos(ci, at)
@@ -740,10 +753,10 @@ func (e *env) gridComponent(s calState, m gridModel, free map[int]map[string]map
 					continue
 				}
 				taken[pos] = true
-				key := "t" + at.Format(rowKeyTime)
-				label := e.t.s("appt.cal.grid.slot", e.weekday(c.date)+" "+fmt.Sprint(c.date.D)+" "+e.hm(at))
+				key := "t" + slotStamp(at)
+				label := e.t.s("appt.cal.grid.slot", weekday+e.hm(at))
 				if c.perPerson || len(c.people) == 1 {
-					key += ".s" + token(p.ID)
+					key += person
 					label = e.t.s("appt.cal.grid.slot_with", e.hm(at), p.Name)
 				}
 				if s.svc != "" {
@@ -881,32 +894,50 @@ func (e *env) freeStarts(d engine.Date, cols []Staff, svc string) (map[string]ma
 	if err != nil {
 		return nil, err
 	}
-	return e.freeStartsIn(day, cols, svc)
+	return e.freeStartsIn(e.startSearch(d, layVisits(day.bs)), cols, svc)
+}
+
+func layVisits(bs []Booking) engine.Visits {
+	as := make([]engine.Appointment, len(bs))
+	for i := range bs {
+		as[i] = bs[i].Appointment
+	}
+	return engine.LayVisits(as)
+}
+
+func (e *env) startSearch(d engine.Date, vs engine.Visits) *engine.StartSearch {
+	from, to := e.bounds(d)
+	return engine.NewStartSearch(e.loc, d, vs, from, to, e.policy, e.now)
 }
 
 // freeStartsIn is freeStarts on a day already read: the bookings and rules
 // are read once for every person and service (debug till 2026-12-21).
-func (e *env) freeStartsIn(day slotDay, cols []Staff, svc string) (map[string]map[int64]bool, error) {
+func (e *env) freeStartsIn(search *engine.StartSearch, cols []Staff, svc string) (map[string]map[int64]bool, error) {
 	out := map[string]map[int64]bool{}
 	for _, c := range cols {
 		out[c.ID] = map[int64]bool{}
 		if !c.Active || c.ProviderMastered || !e.isWho(c) {
 			continue // a chair column (orphanLeads) only draws its bookings
 		}
-		for _, sv := range e.services {
+		for i, sv := range e.services {
 			if !sv.Active || !engine.LedByPerson(sv.Service) || (svc != "" && sv.SKU != svc) {
 				continue
 			}
-			req, _ := e.request(sv)
-			slots, err := e.freeSlotsIn(day, c.ID, req, "")
-			if err != nil {
-				if isUserError(err) {
-					continue
+			req, ok := e.reqs[i]
+			if !ok {
+				r, _ := e.request(sv)
+				req = engine.NewStartRequest(r)
+				if e.reqs == nil {
+					e.reqs = map[int]*engine.StartRequest{}
 				}
-				return nil, err
+				e.reqs[i] = req
 			}
-			for _, v := range slots {
-				out[c.ID][v.Start.Unix()] = true
+			rs, ok := e.searchResources(c.ID, sv.Service)
+			if !ok {
+				continue
+			}
+			if err := search.Add(out[c.ID], c.ID, rs, req); err != nil && !isUserError(err) {
+				return nil, err
 			}
 		}
 	}

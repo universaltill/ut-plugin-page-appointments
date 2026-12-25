@@ -25,55 +25,100 @@ var EN []byte
 //go:embed *.json
 var files embed.FS
 
-var bundles = load()
+// bundle is one locale's texts. An ask needs a few of them, and reading them
+// all took a fifth of a day view (ut-docs#8351): lines finds each text's
+// place, and it is decoded when it is looked up.
+type bundle struct {
+	quoted map[string]string // a text as it stands in the file, with quotes
+	all    map[string]string // every text, once it is needed
+	raw    []byte
+}
 
-func load() map[string]map[string]string {
-	out := map[string]map[string]string{}
+var bundles = map[string]*bundle{}
+
+// open returns the locale's bundle, nil when none is shipped.
+func open(locale string) *bundle {
+	if b, ok := bundles[locale]; ok {
+		return b
+	}
+	var b *bundle
+	if raw, err := files.ReadFile(locale + ".json"); err == nil {
+		b = &bundle{raw: raw}
+		b.quoted, _ = lines(string(raw))
+	}
+	bundles[locale] = b
+	return b
+}
+
+func (b *bundle) text(key string) (string, bool) {
+	if b == nil {
+		return "", false
+	}
+	if b.quoted != nil {
+		q, ok := b.quoted[key]
+		if !ok {
+			return "", false
+		}
+		if t, ok := flat.Text(q); ok {
+			return t, true
+		}
+	}
+	t, ok := b.texts()[key]
+	return t, ok
+}
+
+func (b *bundle) texts() map[string]string {
+	if b.all == nil {
+		if err := json.Unmarshal(b.raw, &b.all); err != nil {
+			panic("locales: " + err.Error())
+		}
+	}
+	return b.all
+}
+
+// lines reads a bundle that has one text on a line, as ours and Weblate's do,
+// without looking into the texts. false is any other layout, which
+// encoding/json reads. A test holds every shipped bundle to one text a line.
+func lines(s string) (map[string]string, bool) {
+	s, ok := strings.CutPrefix(s, "{\n")
+	if !ok {
+		return nil, false
+	}
+	out := make(map[string]string, len(s)/64)
+	for {
+		l, rest, ok := strings.Cut(s, "\n")
+		if l == "}" {
+			return out, strings.TrimSpace(rest) == ""
+		}
+		if !ok {
+			return nil, false
+		}
+		s = rest
+		for l != "" && l[0] == ' ' {
+			l = l[1:]
+		}
+		if l == "" || l[0] != '"' {
+			return nil, false
+		}
+		n := strings.IndexByte(l[1:], '"') + 1
+		if n < 1 || !strings.HasPrefix(l[n:], `": "`) || strings.IndexByte(l[:n], '\\') >= 0 {
+			return nil, false
+		}
+		out[l[1:n]] = strings.TrimSuffix(l[n+3:], ",")
+	}
+}
+
+// Bundles returns every embedded bundle by locale code (do not modify the
+// inner maps).
+func Bundles() map[string]map[string]string {
 	es, err := files.ReadDir(".")
 	if err != nil {
 		panic("locales: " + err.Error())
 	}
+	out := make(map[string]map[string]string, len(es))
 	for _, e := range es {
-		b, err := files.ReadFile(e.Name())
-		if err != nil {
-			panic("locales: " + err.Error())
-		}
-		if m, ok := texts(string(b)); ok {
-			out[strings.TrimSuffix(e.Name(), ".json")] = m
-			continue
-		}
-		m := map[string]string{}
-		if err := json.Unmarshal(b, &m); err != nil {
-			panic("locales: " + e.Name() + ": " + err.Error())
-		}
-		out[strings.TrimSuffix(e.Name(), ".json")] = m
-	}
-	return out
-}
-
-// texts reads a bundle of plain texts with the fast reader: every ask loads
-// the bundles, and encoding/json took a sixth of a calendar view (#8351).
-func texts(b string) (map[string]string, bool) {
-	o, ok := flat.Object(b)
-	if !ok {
-		return nil, false
-	}
-	m := make(map[string]string, len(o))
-	for k, v := range o {
-		if v.Kind != flat.String {
-			return nil, false
-		}
-		m[k] = v.Text
-	}
-	return m, true
-}
-
-// Bundles returns every embedded bundle by locale code (a copy of the map
-// header only; do not modify the inner maps).
-func Bundles() map[string]map[string]string {
-	out := make(map[string]map[string]string, len(bundles))
-	for k, v := range bundles {
-		out[k] = v
+		l := strings.TrimSuffix(e.Name(), ".json")
+		out[l] = open(l).texts()
 	}
 	return out
 }
@@ -84,10 +129,10 @@ func Lookup(locale, key string) string {
 	if i := strings.IndexAny(locale, "-_"); i > 0 {
 		locale = locale[:i]
 	}
-	if v, ok := bundles[strings.ToLower(locale)][key]; ok && v != "" {
+	if v, ok := open(strings.ToLower(locale)).text(key); ok && v != "" {
 		return v
 	}
-	if v, ok := bundles["en"][key]; ok {
+	if v, ok := open("en").text(key); ok {
 		return v
 	}
 	return key

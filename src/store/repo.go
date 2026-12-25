@@ -132,7 +132,7 @@ func (s Settings) Location() (*time.Location, error) {
 	if s.ShopZone == "Local" || s.ShopZone == "" {
 		return nil, ErrInvalidInput
 	}
-	return time.LoadLocation(s.ShopZone)
+	return Zone(s.ShopZone)
 }
 
 // ---- resources -----------------------------------------------------------

@@ -445,20 +445,6 @@ func (e *env) loadDay(date engine.Date, typ string) (slotDay, error) {
 	return slotDay{date: date, bs: bs, rules: rules}, nil
 }
 
-// dayFrom is loadDay from a range already read: the bookings whose hold
-// meets the day (as Store.Bookings selects them) and the staff rules with
-// the blocks given.
-func (e *env) dayFrom(date engine.Date, all []Booking, blocks []engine.ProtectedBlock) slotDay {
-	from, to := e.bounds(date)
-	var bs []Booking
-	for _, b := range all {
-		if b.Start.Before(to) && b.End.Add(time.Duration(b.BufferMin)*time.Minute).After(from) {
-			bs = append(bs, b)
-		}
-	}
-	return slotDay{date: date, bs: bs, rules: engine.SlotRules{Channel: engine.ChannelStaff, Blocks: blocks}}
-}
-
 // freeSlotsIn is freeSlots on a day already read.
 func (e *env) freeSlotsIn(day slotDay, staffID string, req engine.Request, ignore string) ([]engine.VisitSlot, error) {
 	rs, ok := e.searchResources(staffID, req.Services[0])
