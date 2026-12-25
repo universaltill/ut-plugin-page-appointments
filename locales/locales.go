@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"regexp"
 	"strings"
+
+	"github.com/universaltill/ut-plugin-page-appointments/src/flat"
 )
 
 // EN is locales/en.json, the English source. Other locales come from Weblate
@@ -36,6 +38,10 @@ func load() map[string]map[string]string {
 		if err != nil {
 			panic("locales: " + err.Error())
 		}
+		if m, ok := texts(string(b)); ok {
+			out[strings.TrimSuffix(e.Name(), ".json")] = m
+			continue
+		}
 		m := map[string]string{}
 		if err := json.Unmarshal(b, &m); err != nil {
 			panic("locales: " + e.Name() + ": " + err.Error())
@@ -43,6 +49,23 @@ func load() map[string]map[string]string {
 		out[strings.TrimSuffix(e.Name(), ".json")] = m
 	}
 	return out
+}
+
+// texts reads a bundle of plain texts with the fast reader: every ask loads
+// the bundles, and encoding/json took a sixth of a calendar view (#8351).
+func texts(b string) (map[string]string, bool) {
+	o, ok := flat.Object(b)
+	if !ok {
+		return nil, false
+	}
+	m := make(map[string]string, len(o))
+	for k, v := range o {
+		if v.Kind != flat.String {
+			return nil, false
+		}
+		m[k] = v.Text
+	}
+	return m, true
 }
 
 // Bundles returns every embedded bundle by locale code (a copy of the map

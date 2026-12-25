@@ -1,6 +1,8 @@
 package locales
 
 import (
+	"encoding/json"
+	"maps"
 	"sort"
 	"strings"
 	"testing"
@@ -137,6 +139,24 @@ func TestOnlineModeHelpSaysCancelSendsNoMessage_8692(t *testing.T) {
 		"this till does not hold their phone number or email"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("online mode help lacks %q: %s", want, got)
+		}
+	}
+}
+
+// Every bundle is read by the fast reader, and reads as encoding/json does.
+func TestBundlesReadAsJSON_8351(t *testing.T) {
+	es, err := files.ReadDir(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range es {
+		b, _ := files.ReadFile(e.Name())
+		want := map[string]string{}
+		if err := json.Unmarshal(b, &want); err != nil {
+			t.Fatal(err)
+		}
+		if got, ok := texts(string(b)); !ok || !maps.Equal(got, want) {
+			t.Errorf("%s: the fast reader does not read it as encoding/json does (read: %v)", e.Name(), ok)
 		}
 	}
 }
