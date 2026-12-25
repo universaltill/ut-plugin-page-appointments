@@ -435,6 +435,15 @@ func (d *DB) listCurrent(a []any) []rec {
 	return sorted(m, sortKeys("start_utc", "id"))
 }
 
+// shown is the state list of the month statements.
+func shown(r rec) bool {
+	switch r["state"] {
+	case "booked", "confirmed", "checked_in", "in_service", "completed":
+		return true
+	}
+	return false
+}
+
 func (d *DB) holdsResource(id any, res string) bool {
 	for _, h := range d.holdsOf(id) {
 		if h["resource_id"] == res {
@@ -691,6 +700,58 @@ func (d *DB) Query(_ context.Context, q string, a ...any) ([]byte, error) {
 			}
 		}
 		rows = project(m, "id", "appointment_id", "at", "actor_user_id", "kind", "from_state", "to_state", "reason", "conflicting_ids")
+	case store.SQLMonthCounts, store.SQLMonthFirst:
+		var days []int64
+		if err := json.Unmarshal([]byte(asStr(a[0])), &days); err != nil {
+			return nil, err
+		}
+		who := map[string]bool{}
+		if q == store.SQLMonthFirst {
+			var ids []string
+			if err := json.Unmarshal([]byte(asStr(a[3])), &ids); err != nil {
+				return nil, err
+			}
+			for _, id := range ids {
+				who[id] = true
+			}
+		}
+		for i := 0; i+1 < len(days); i++ {
+			var m []rec
+			count := map[string]int64{}
+			for _, r := range sorted(d.tables["appointments"], sortKeys("start_utc", "id")) {
+				at, res := r["start_utc"].(int64), asStr(r["resource_id"])
+				if at < days[i] || at >= days[i+1] || !shown(r) || d.superseded(asStr(r["id"])) {
+					continue
+				}
+				if who[res] && int64(len(m)) < asInt(a[4]) {
+					m = append(m, r)
+				}
+				count[res]++
+			}
+			if q == store.SQLMonthFirst {
+				rows = append(rows, project(m, "id", "resource_id", "start_utc", "state", "client_first_name")...)
+				continue
+			}
+			for res, n := range count {
+				m = append(m, rec{"day": int64(i), "resource_id": res, "n": n})
+			}
+			rows = append(rows, sorted(m, sortKeys("resource_id"))...)
+		}
+	case store.SQLResourcesInUse:
+		leads := map[string]int64{}
+		for _, r := range d.listCurrent([]any{a[0], a[1], ""}) {
+			if !shown(r) {
+				continue
+			}
+			for _, h := range d.holdsOf(r["id"]) {
+				leads[asStr(h["resource_id"])] += 0
+			}
+			leads[asStr(r["resource_id"])] = 1
+		}
+		for res, l := range leads {
+			rows = append(rows, rec{"resource_id": res, "leads": l})
+		}
+		rows = sorted(rows, sortKeys("resource_id"))
 	case store.SQLListOverridesFor:
 		var ids []string
 		if err := json.Unmarshal([]byte(asStr(a[0])), &ids); err != nil {

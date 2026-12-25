@@ -88,6 +88,18 @@ const (
 	// double bookings (ut-docs#8351, review round 5 H1).
 	SQLListOverridesFor = `SELECT appointment_id, reason, conflicting_ids FROM appointment_events WHERE kind = 'conflict_override' AND appointment_id IN (SELECT value FROM json_each(?1)) ORDER BY rowid`
 
+	// The month view (ut-docs#8351): counts and the few visits it names, not
+	// every visit. ?1 is a JSON array of the days' starts and the end of the
+	// last one (civil days of the shop's zone, so 23 or 25 hours at a clock
+	// change); ?2 and ?3 are its first and last value. CROSS JOIN keeps the
+	// appointments in the outer loop: one pass over the table, not one a day.
+	SQLMonthCounts = `WITH d AS (SELECT key AS day, value AS from_utc, LEAD(value) OVER (ORDER BY key) AS to_utc FROM json_each(?1)) SELECT d.day AS day, a.resource_id AS resource_id, COUNT(*) AS n FROM appointments a CROSS JOIN d WHERE a.start_utc >= ?2 AND a.start_utc < ?3 AND a.state IN ('booked', 'confirmed', 'checked_in', 'in_service', 'completed') AND a.start_utc >= d.from_utc AND a.start_utc < d.to_utc AND NOT EXISTS (SELECT 1 FROM appointments s WHERE s.supersedes_id = a.id) GROUP BY d.day, a.resource_id ORDER BY d.day, a.resource_id`
+	// SQLMonthFirst: the first ?5 of each day led by a resource in ?4 (JSON).
+	SQLMonthFirst = `WITH d AS (SELECT key AS day, value AS from_utc, LEAD(value) OVER (ORDER BY key) AS to_utc FROM json_each(?1)), f AS (SELECT a.id AS id, a.resource_id AS resource_id, a.start_utc AS start_utc, a.state AS state, a.client_first_name AS client_first_name, ROW_NUMBER() OVER (PARTITION BY d.day ORDER BY a.start_utc, a.id) AS n FROM appointments a CROSS JOIN d WHERE a.start_utc >= ?2 AND a.start_utc < ?3 AND a.state IN ('booked', 'confirmed', 'checked_in', 'in_service', 'completed') AND a.resource_id IN (SELECT value FROM json_each(?4)) AND a.start_utc >= d.from_utc AND a.start_utc < d.to_utc AND NOT EXISTS (SELECT 1 FROM appointments s WHERE s.supersedes_id = a.id)) SELECT id, resource_id, start_utc, state, client_first_name FROM f WHERE n <= ?5 ORDER BY start_utc, id`
+	// SQLResourcesInUse: who leads or is held by a shown visit whose hold
+	// interval meets [?1, ?2), as SQLListCurrent bounds it.
+	SQLResourcesInUse = `SELECT resource_id, MAX(leads) AS leads FROM (SELECT a.resource_id AS resource_id, 1 AS leads FROM appointments a WHERE a.end_utc + a.buffer_min * 60 > ?1 AND a.start_utc < ?2 AND a.state IN ('booked', 'confirmed', 'checked_in', 'in_service', 'completed') AND NOT EXISTS (SELECT 1 FROM appointments s WHERE s.supersedes_id = a.id) UNION SELECT h.resource_id AS resource_id, 0 AS leads FROM appointment_holds h JOIN appointments a ON a.id = h.appointment_id WHERE a.end_utc + a.buffer_min * 60 > ?1 AND a.start_utc < ?2 AND a.state IN ('booked', 'confirmed', 'checked_in', 'in_service', 'completed') AND NOT EXISTS (SELECT 1 FROM appointments s WHERE s.supersedes_id = a.id)) GROUP BY resource_id ORDER BY resource_id`
+
 	// The purge, erasure and reconcile statements never read the table in one
 	// result: the host caps a result at 1 MiB (plugindb MaxResultBytes). They
 	// page by keyset (id > ?1 LIMIT ?2) and select only what they need.
