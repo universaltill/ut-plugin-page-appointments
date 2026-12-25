@@ -40,8 +40,8 @@ func TestPatternsAreLazyAndCompile(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if n < 18 {
-		t.Errorf("found %d lazy patterns, want at least 18", n)
+	if n < 17 {
+		t.Errorf("found %d lazy patterns, want at least 17", n)
 	}
 	re := lazyre.New(`^a+$`)
 	first := re.Get()

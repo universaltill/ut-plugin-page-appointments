@@ -1,6 +1,7 @@
 package calendar
 
 import (
+	"slices"
 	"sort"
 	"time"
 
@@ -84,18 +85,6 @@ func (m gridModel) pos(ci int, t time.Time) int {
 	return int(d / time.Minute)
 }
 
-func localMin(t time.Time, loc *time.Location, d engine.Date) int {
-	day := time.Date(d.Y, d.M, d.D, 0, 0, 0, 0, loc)
-	l := t.In(loc)
-	if l.Before(day) {
-		return 0
-	}
-	if y, mo, dd := l.Date(); y != d.Y || mo != d.M || dd != d.D {
-		return 24 * 60
-	}
-	return l.Hour()*60 + l.Minute()
-}
-
 // wall is the instant of local minute m (0..1440) on d.
 func wall(loc *time.Location, d engine.Date, m int) time.Time {
 	if m >= 24*60 {
@@ -104,24 +93,23 @@ func wall(loc *time.Location, d engine.Date, m int) time.Time {
 	return time.Date(d.Y, d.M, d.D, m/60, m%60, 0, 0, loc).UTC()
 }
 
-// holdsOn is the booking's holds on one resource, buffers included.
-func holdsOn(b Booking, resID string) []engine.Hold {
-	var out []engine.Hold
-	for _, h := range engine.HoldsOf(b.Appointment) {
-		if h.ResourceID == resID {
-			out = append(out, h)
-		}
+// holdsOn are those of a booking's holds (engine.HoldsOf) that are on one
+// resource, buffers included.
+func holdsOn(hs []engine.Hold, resID string) []engine.Hold {
+	other := func(h engine.Hold) bool { return h.ResourceID != resID }
+	if !slices.ContainsFunc(hs, other) {
+		return hs
 	}
-	return out
+	return slices.DeleteFunc(slices.Clone(hs), other)
 }
 
 // showsIn reports which resource a booking is drawn for in a column: in a
 // person's column, that person's holds; in a day of several people, the
 // lead's (one block per booking).
-func showsIn(c gridCol, b Booking) (string, bool) {
+func showsIn(c *gridCol, b *Booking, hs []engine.Hold) (string, bool) {
 	if c.perPerson {
 		id := c.people[0].ID
-		return id, len(holdsOn(b, id)) > 0
+		return id, len(holdsOn(hs, id)) > 0
 	}
 	for _, p := range c.people {
 		if p.ID == b.ResourceID {
@@ -138,6 +126,22 @@ func buildGridModel(loc *time.Location, cols []gridCol, bs []Booking, blocks []e
 	if step <= 0 {
 		step = engine.DefaultPolicy().SlotStepMin
 	}
+	// when each visit holds anything at all: most visits of a week are on
+	// another day than the column, and are passed over by this alone
+	spans := make([][2]time.Time, len(bs))
+	holds := make([][]engine.Hold, len(bs))
+	for i := range bs {
+		holds[i] = engine.HoldsOf(bs[i].Appointment)
+		for j, h := range holds[i] {
+			if j == 0 || h.Start.Before(spans[i][0]) {
+				spans[i][0] = h.Start
+			}
+			if j == 0 || h.End.After(spans[i][1]) {
+				spans[i][1] = h.End
+			}
+		}
+	}
+	var clock wallClock
 	lo, hi := -1, -1
 	widen := func(a, b int) {
 		if lo < 0 || a < lo {
@@ -149,6 +153,16 @@ func buildGridModel(loc *time.Location, cols []gridCol, bs []Booking, blocks []e
 	}
 	for _, c := range cols {
 		from, to := wall(loc, c.date, 0), wall(loc, c.date, 24*60)
+		// the time of day on this day: its start before it, its end after it
+		localMin := func(t time.Time) int {
+			switch {
+			case t.Before(from):
+				return 0
+			case !t.Before(to):
+				return 24 * 60
+			}
+			return clock.minute(t, loc)
+		}
 		for _, p := range c.people {
 			r := p.Resource
 			r.Breaks = nil
@@ -156,14 +170,18 @@ func buildGridModel(loc *time.Location, cols []gridCol, bs []Booking, blocks []e
 				widen(w.StartMin, w.EndMin)
 			}
 		}
-		for _, b := range bs {
-			res, ok := showsIn(c, b)
-			if !shown(b) || !ok {
+		for i := range bs {
+			b := &bs[i]
+			if !spans[i][0].Before(to) || !from.Before(spans[i][1]) {
 				continue
 			}
-			for _, h := range holdsOn(b, res) {
+			res, ok := showsIn(&c, b, holds[i])
+			if !shown(*b) || !ok {
+				continue
+			}
+			for _, h := range holdsOn(holds[i], res) {
 				if h.Start.Before(to) && from.Before(h.End) {
-					widen(localMin(h.Start, loc, c.date), localMin(h.End, loc, c.date))
+					widen(localMin(h.Start), localMin(h.End))
 				}
 			}
 		}
@@ -208,12 +226,17 @@ func buildGridModel(loc *time.Location, cols []gridCol, bs []Booking, blocks []e
 		c := &m.Cols[ci]
 		lp := func(mm int) int { return clip(m.pos(ci, wall(loc, c.date, mm))) }
 		// blocks
-		for _, b := range bs {
-			res, ok := showsIn(*c, b)
-			if !shown(b) || !ok {
+		bottom := c.start.Add(time.Duration(m.Minutes) * time.Minute)
+		for i := range bs {
+			b := &bs[i]
+			if !spans[i][0].Before(bottom) || !c.start.Before(spans[i][1]) {
+				continue // off this column's axis
+			}
+			res, ok := showsIn(c, b, holds[i])
+			if !shown(*b) || !ok {
 				continue
 			}
-			hs := holdsOn(b, res)
+			hs := holdsOn(holds[i], res)
 			s, e := hs[0].Start, hs[0].End
 			for _, h := range hs[1:] {
 				if h.Start.Before(s) {
@@ -223,7 +246,7 @@ func buildGridModel(loc *time.Location, cols []gridCol, bs []Booking, blocks []e
 					e = h.End
 				}
 			}
-			gb := gridBlock{b: b, from: clip(m.pos(ci, s)), to: clip(m.pos(ci, e))}
+			gb := gridBlock{b: *b, from: clip(m.pos(ci, s)), to: clip(m.pos(ci, e))}
 			if gb.to <= gb.from {
 				continue
 			}

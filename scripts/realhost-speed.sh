@@ -22,9 +22,10 @@ done
 (cd "$TILL" && go test -c -o "$WORK/plugins.test" ./internal/plugins)
 bench() { "$WORK/wasmbench" -n 60 command="$WORK/command.wasm" | grep '^command' >> "$WORK/bench"; }
 bench
-(cd "$DEST" && APPT_SPEED=1 APPT_ARTIFACT="$ARTIFACT" "$WORK/plugins.test" -test.run '^TestAppointmentsRealHost_Speed_8351$' -test.v -test.timeout 60m) > "$WORK/log" 2>&1 || { tail -40 "$WORK/log"; exit 1; }
+run() { (cd "$DEST" && APPT_SPEED=1 APPT_ARTIFACT="$ARTIFACT" "$WORK/plugins.test" -test.run "^TestAppointmentsRealHost_$1_8351\$" -test.v -test.timeout 60m) > "$WORK/$1.log" 2>&1 || { grep -v 'shop.context.v2' "$WORK/$1.log" | tail -20; return 1; }; }
+run Speed
 bench
-python3 - "$WORK/bench" "$WORK/log" <<'PY'
+python3 - "$WORK/bench" "$WORK/Speed.log" <<'PY'
 import sys
 here = {}
 for l in open(sys.argv[1]):
@@ -39,3 +40,5 @@ for l in open(sys.argv[2]):
     k = device[e][1] / here[e]
     print(f"{e:11} | {shop:58} | {view:5} | here {int(mid):5} / {int(slow):5} ms | {device[e][0]} about {int(mid)*k/1000:5.2f} / {int(slow)*k/1000:5.2f} s | {size} bytes")
 PY
+run SavedThenCut
+grep -o 'SAVED|.*' "$WORK/SavedThenCut.log" | sed 's/^SAVED|/interpreter, busy shop, here: /'

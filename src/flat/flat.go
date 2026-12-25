@@ -58,12 +58,18 @@ func (r *reader) str() (string, bool) {
 		return "", false
 	}
 	start, escaped := r.i, false
-	for ; r.i < len(r.s); r.i++ {
-		switch c := r.s[r.i]; {
-		case c == '"':
-			t := r.s[start:r.i]
-			r.i++
-			if !utf8.ValidString(t) {
+	i, high := r.i, byte(0)
+	for ; i < len(r.s); i++ {
+		c := r.s[i]
+		high |= c
+		if c >= 0x20 && c != '"' && c != '\\' {
+			continue
+		}
+		switch c {
+		case '"':
+			t := r.s[start:i]
+			r.i = i + 1
+			if high >= utf8.RuneSelf && !utf8.ValidString(t) {
 				return "", false
 			}
 			if escaped {
@@ -77,10 +83,13 @@ func (r *reader) str() (string, bool) {
 				return out, true
 			}
 			return t, true
-		case c == '\\':
+		case '\\':
 			escaped = true
-			r.i++
-		case c < 0x20:
+			i++
+			if i < len(r.s) {
+				high |= r.s[i]
+			}
+		default:
 			return "", false
 		}
 	}
@@ -130,6 +139,9 @@ func (r *reader) value() (Value, bool) {
 		return Value{Bool, "false"}, true
 	}
 	n := 0
+	for n < len(rest) && rest[n] >= '0' && rest[n] <= '9' {
+		n++
+	}
 	for n < len(rest) && strings.IndexByte("0123456789+-.eE", rest[n]) >= 0 {
 		n++
 	}
@@ -183,6 +195,13 @@ func (r *reader) object(cols []string, vals []Value) ([]string, []Value, bool) {
 
 func (r *reader) end() bool { r.space(); return r.i == len(r.s) }
 
+// Text reads one string.
+func Text(s string) (string, bool) {
+	r := &reader{s: s}
+	t, ok := r.str()
+	return t, ok && r.i == len(s)
+}
+
 // Object reads one flat object with distinct keys.
 func Object(s string) (map[string]Value, bool) {
 	r := &reader{s: s}
@@ -214,35 +233,59 @@ func Table(s string) (Rows, bool) {
 	if r.eat(']') {
 		return out, r.end()
 	}
-	for {
-		cols, vals, ok := r.object(make([]string, 0, len(out.Cols)), make([]Value, 0, len(out.Cols)))
-		if !ok {
-			return Rows{}, false
-		}
-		if len(out.Vals) == 0 {
-			for i, c := range cols {
-				for _, o := range cols[:i] {
-					if o == c {
-						return Rows{}, false
-					}
-				}
+	cols, vals, ok := r.object(nil, nil)
+	if !ok {
+		return out, false
+	}
+	for i, c := range cols {
+		for _, o := range cols[:i] {
+			if o == c {
+				return out, false
 			}
-			out.Cols = cols
-		} else if len(cols) != len(out.Cols) {
-			return Rows{}, false
-		} else {
-			for i, c := range cols {
-				if out.Cols[i] != c {
-					return Rows{}, false
-				}
-			}
-		}
-		out.Vals = append(out.Vals, vals)
-		if r.eat(']') {
-			return out, r.end()
-		}
-		if !r.eat(',') {
-			return Rows{}, false
 		}
 	}
+	heads := make([]string, len(cols))
+	for i, c := range cols {
+		heads[i] = `"` + c + `":`
+		if strings.ContainsAny(c, `"\\`) {
+			heads[i] = "\x00" // written with escapes: no text begins so
+		}
+	}
+	all := [][]Value{vals}
+	for {
+		if r.eat(']') {
+			return Rows{cols, all}, r.end()
+		}
+		if !r.eat(',') {
+			return out, false
+		}
+		if vals, ok = r.like(cols, heads); !ok {
+			return out, false
+		}
+		all = append(all, vals)
+	}
+}
+
+// like reads an object with exactly the keys cols, in that order; heads are
+// the keys as the host writes them, compared in one go.
+func (r *reader) like(cols, heads []string) ([]Value, bool) {
+	if !r.eat('{') {
+		return nil, false
+	}
+	vals := make([]Value, len(cols))
+	for i, c := range cols {
+		if i > 0 && !r.eat(',') {
+			return nil, false
+		}
+		if strings.HasPrefix(r.s[r.i:], heads[i]) {
+			r.i += len(heads[i])
+		} else if k, ok := r.str(); !ok || k != c || !r.eat(':') {
+			return nil, false
+		}
+		var ok bool
+		if vals[i], ok = r.value(); !ok {
+			return nil, false
+		}
+	}
+	return vals, r.eat('}')
 }

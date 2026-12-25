@@ -9,7 +9,7 @@ import (
 	"github.com/universaltill/ut-plugin-page-appointments/src/board"
 	"github.com/universaltill/ut-plugin-page-appointments/src/engine"
 	"github.com/universaltill/ut-plugin-page-appointments/src/labels"
-	"github.com/universaltill/ut-plugin-page-appointments/src/lazyre"
+	"github.com/universaltill/ut-plugin-page-appointments/src/store"
 )
 
 // env is everything one ask needs, loaded once.
@@ -46,6 +46,11 @@ type env struct {
 	panelTop []Component
 	// custOn caches CustomerLinker.CustomersOn for this ask (nil: not asked).
 	custOn *bool
+	// tones caches toneOf for this ask.
+	tones map[string]int
+	clock wallClock
+	// reqs are the services as visits to search for, prepared once.
+	reqs map[int]*engine.StartRequest
 	// custOpen is the booking whose customer picker is open in the panel
 	// (folded to one line "Customer: Lee · Change" otherwise, tester round 3).
 	custOpen string
@@ -56,7 +61,7 @@ func (d Deps) load(a Ask) (*env, error) {
 	if err != nil {
 		return nil, err
 	}
-	loc, err := time.LoadLocation(shop.TimeZone)
+	loc, err := store.Zone(shop.TimeZone)
 	if err != nil {
 		return nil, fmt.Errorf("calendar: shop time zone %q: %w", shop.TimeZone, err)
 	}
@@ -99,6 +104,29 @@ func (e *env) date(t time.Time) engine.Date {
 	return engine.Date{Y: y, M: m, D: d}
 }
 
+// wallClock tells the time of day of instants, looking the zone's offset up
+// once for all that share it: a look-up works through the zone's clock-change
+// rules, for each of a week's visits (ut-docs#8351).
+type wallClock struct{ from, to, offset int64 }
+
+// minute is the minute of the day of t in loc, always the same loc.
+func (w *wallClock) minute(t time.Time, loc *time.Location) int {
+	u := t.Unix()
+	if u < w.from || u >= w.to {
+		l := t.In(loc)
+		_, off := l.Zone()
+		w.from, w.to, w.offset = u, u+1, int64(off)
+		if a, b := l.ZoneBounds(); !a.IsZero() && !b.IsZero() {
+			w.from, w.to = a.Unix(), b.Unix()
+		}
+	}
+	s := (u + w.offset) % 86400
+	if s < 0 {
+		s += 86400
+	}
+	return int(s / 60)
+}
+
 func (e *env) today() engine.Date { return e.date(e.now) }
 
 // bounds is the UTC span of a civil day in the shop zone. On a DST change
@@ -139,7 +167,11 @@ func before(a, b engine.Date) bool {
 }
 
 // hm formats a UTC instant as shop-local wall-clock time.
-func (e *env) hm(t time.Time) string { return t.In(e.loc).Format("15:04") }
+func (e *env) hm(t time.Time) string {
+	n := e.clock.minute(t, e.loc)
+	h, m := n/60, n%60
+	return string([]byte{'0' + byte(h/10), '0' + byte(h%10), ':', '0' + byte(m/10), '0' + byte(m%10)})
+}
 
 // weekday returns the localized weekday name of a civil date.
 func (e *env) weekday(d engine.Date) string {
@@ -217,17 +249,31 @@ func (e *env) serviceNames(b Booking) string {
 	return strings.Join(names, ", ")
 }
 
-// idRE is the shape of an id that can travel inside an action name: a UUID or
-// any lower-case alphanumeric id with dashes.
-var idRE = lazyre.New(`^[a-z0-9]+(-[a-z0-9]+)*$`)
-
 // token turns an appointment id into the tail of an action name. It returns
-// "" for an id that cannot be carried (never the case for a UUID).
+// "" for an id that cannot be carried (never the case for a UUID): only lower
+// case letters and digits, with single dashes between them.
 func token(id string) string {
-	if !idRE.Get().MatchString(id) || len(id) > 40 {
+	if len(id) == 0 || len(id) > 40 {
 		return ""
 	}
-	return strings.ReplaceAll(id, "-", "_")
+	var out [40]byte
+	dash := true // a dash may not start, end or follow another
+	for i := 0; i < len(id); i++ {
+		c := id[i]
+		switch {
+		case c >= 'a' && c <= 'z' || c >= '0' && c <= '9':
+			dash = false
+		case c == '-' && !dash:
+			c, dash = '_', true
+		default:
+			return ""
+		}
+		out[i] = c
+	}
+	if dash {
+		return ""
+	}
+	return string(out[:len(id)])
 }
 
 func untoken(t string) string { return strings.ReplaceAll(t, "_", "-") }

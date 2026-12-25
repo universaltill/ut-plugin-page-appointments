@@ -39,6 +39,11 @@ writer). Manifest contract: ut-docs `reference/plugin-manifest.md`.
   The month never reads its visits in full: `Store.Month` (`src/store/month.go`)
   has the database count them per day and person and hand out the few lines
   each day shows (ut-docs#8351). A new month feature must stay inside that.
+  Android tills interpret the plugin, about 6 times slower than a Mac does, and
+  a view gets 2 s: do work once per screen, not per visit, person or service.
+  The grid's free slots come from `engine.StartSearch`, which must decide as
+  `VisitAvailability` does (property test); `TestCalendarViews_Cost` holds what
+  a view may cost.
   One booking's length: `length.go` (panel stepper, grid drag via
   `resize_action`, `engine.Resized` + `engine.LongestVisit`). Who does what:
   `engine.DoneBy`, admin page `appointments.whodoes` (`src/admin/services.go`).
@@ -186,6 +191,8 @@ only; it is not the test runner.
 `scripts/realhost.sh <till checkout>` is the real-host run (needs the till
 repo; not part of verify.sh). `scripts/realhost-slow.sh` estimates the calendar
 views on a slow till (Docker, a share of one CPU); the host gives a view 2 s.
+`scripts/realhost-speed.sh <till checkout> <artifact>` estimates them on an
+Android tablet (interpreter) and a Pi 4, for any version of the plugin.
 
 ## Release
 Merging a new `manifest.json` version to main releases it:

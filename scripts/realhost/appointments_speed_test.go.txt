@@ -51,21 +51,7 @@ func TestAppointmentsRealHost_Speed_8351(t *testing.T) {
 		h.install()
 		date := apptSpeedShop(h, shop.staff, shop.visits, shop.double)
 		for _, e := range engines {
-			w := NewWasmRuntime(t.TempDir())
-			w.timeout = 5 * time.Minute
-			rt := wazero.NewRuntimeWithConfig(h.ctx, e.cfg.WithCloseOnContextDone(true).WithMemoryLimitPages(wasmMemoryLimitPages))
-			wasi_snapshot_preview1.MustInstantiate(h.ctx, rt)
-			if err := instantiateHostModule(h.ctx, rt); err != nil {
-				t.Fatal(err)
-			}
-			w.mu.Lock()
-			old := w.rt
-			w.rt, w.db = rt, h.database.DB
-			w.mu.Unlock()
-			_ = old.Close(h.ctx)
-			if err := w.load(context.Background(), h.id, "1.0.0", h.wasm); err != nil {
-				t.Fatal(err)
-			}
+			w := apptEngine(h, e.cfg)
 			for _, mode := range []string{"day", "week", "month"} {
 				body, _ := json.Marshal(map[string]any{"view": "appointments.day", "locale": "en",
 					"params": map[string]string{"view": mode, "date": date, "staff": "all"}})
@@ -92,6 +78,70 @@ func TestAppointmentsRealHost_Speed_8351(t *testing.T) {
 			w.Close(h.ctx)
 		}
 	}
+}
+
+// apptEngine is the till's plugin runtime on the given engine, with the plugin
+// loaded and a deadline out of the way.
+func apptEngine(h *apptEv, cfg wazero.RuntimeConfig) *WasmRuntime {
+	h.t.Helper()
+	w := NewWasmRuntime(h.t.TempDir())
+	w.timeout = 5 * time.Minute
+	rt := wazero.NewRuntimeWithConfig(h.ctx, cfg.WithCloseOnContextDone(true).WithMemoryLimitPages(wasmMemoryLimitPages))
+	wasi_snapshot_preview1.MustInstantiate(h.ctx, rt)
+	if err := instantiateHostModule(h.ctx, rt); err != nil {
+		h.t.Fatal(err)
+	}
+	w.mu.Lock()
+	old := w.rt
+	w.rt, w.db = rt, h.database.DB
+	w.mu.Unlock()
+	_ = old.Close(h.ctx)
+	if err := w.load(context.Background(), h.id, "1.0.0", h.wasm); err != nil {
+		h.t.Fatal(err)
+	}
+	return w
+}
+
+// A booking is saved, and then the calendar is drawn, in one ask. This says
+// how long each part takes, and what is left when the deadline falls between
+// them: the visit is saved, but the till is told the ask failed.
+func TestAppointmentsRealHost_SavedThenCut_8351(t *testing.T) {
+	if os.Getenv("APPT_SPEED") == "" {
+		t.Skip("APPT_SPEED is not set")
+	}
+	h := newApptEv(t)
+	h.install()
+	date := apptSpeedShop(h, 3, 30, true)
+	w := apptEngine(h, wazero.NewRuntimeConfigInterpreter())
+	defer w.Close(h.ctx)
+	day, _ := time.Parse("2006-01-02", date)
+	last := ""
+	book := func(i int, name string) error { // from the calendar, so that is drawn again
+		at := time.Date(day.Year(), day.Month(), day.Day()+i/4, 14+i%4/2, 30*(i%2), 0, 0, h.loc)
+		body, _ := json.Marshal(map[string]any{"view": "appointments.day", "action": "k_create", "locale": "en", "form": map[string]any{
+			"staff": h.staff, "service": "cut", "date": at.Format("2006-01-02"), "first_name": name, "time": at.UTC().Format(time.RFC3339)}})
+		out, err := w.HandleEvent(h.ctx, h.id, Event{ID: "ev", Type: "ui.action.ask", Timestamp: time.Now(), Payload: body})
+		last = string(out)
+		return err
+	}
+	saved := func(name string) bool {
+		return h.count(`SELECT count(*) FROM appointments WHERE client_first_name = '`+name+`'`) == 1
+	}
+	start := time.Now()
+	if err := book(0, "Whole"); err != nil || !saved("Whole") || !strings.Contains(last, `"time_grid"`) {
+		t.Fatalf("not booked, or not back on the calendar: %v %.600s", err, last)
+	}
+	whole := time.Since(start)
+	for i := 1; i <= 20; i++ {
+		name := "Cut" + string(rune('a'+i)) // a name has no digits
+		w.timeout = whole * time.Duration(i) / 20
+		err := book(i, name)
+		if saved(name) {
+			t.Logf("SAVED|a new booking takes %d ms; it is saved within %d ms; the till is then told: %v", whole.Milliseconds(), w.timeout.Milliseconds(), err)
+			return
+		}
+	}
+	t.Fatalf("never saved: %.600s", last)
 }
 
 // apptSpeedShop is a shop with 12 services everyone does, open 09-17 every

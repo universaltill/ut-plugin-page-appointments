@@ -79,7 +79,7 @@ func gridShop(t *testing.T, step int) *memdb.DB {
 	}
 	set, err := repo.Settings(ctx)
 	must(err)
-	set.Policy.SlotStepMin = step
+	set.SlotStepMin = step
 	must(repo.SaveSettings(ctx, set))
 	for i, day := range []time.Time{at(3, 10, 0, 0), at(3, 11, 0, 0), at(3, 14, 0, 0)} { // two visits at one time
 		a, b := fmt.Sprintf("two-a%d", i), fmt.Sprintf("two-b%d", i)
@@ -148,7 +148,7 @@ func TestDayAndWeek_ShowWhatTheyShowedBefore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	r, err := gzip.NewReader(f)
 	if err != nil {
 		t.Fatal(err)
