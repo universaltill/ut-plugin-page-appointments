@@ -14,6 +14,15 @@ import (
 // (the other visit went back to its time). The events stay as they are: the
 // record of what happened is never rewritten.
 
+// OverlapOnlineTaken is the reason recorded on a visit the cloud confirmed
+// while its time was taken: a fixed English text kept in the record, never
+// shown as it is (the calendar shows appt.cal.overlap.online_taken, review
+// round 4, B4-L2). OverlapCleared is the reason of the event that clears it.
+const (
+	OverlapOnlineTaken = "Confirmed online while this time was taken"
+	OverlapCleared     = "No longer two visits at this time: the other visit went back to its time"
+)
+
 // lastOverride is the latest conflict_override event of a row.
 func (r *Repository) lastOverride(ctx context.Context, id string) (engine.Event, bool, error) {
 	evs, err := r.Events(ctx, id)

@@ -89,3 +89,17 @@ all stay off for every shop until slice B is live. Switch-on check (ut-cloud ope
 - **B3-L3.** No put-back once the old time has begun: `expired`, with `holds`; the visit stays. Red first: the answer
   was `accepted`.
 
+
+## Review round 4 (2026-12-25)
+
+Taken over from the first author. Red first.
+
+- **B4-L2.** The reason two visits share a time is shown by its key `appt.cal.overlap.online_taken`, not the English
+  sentence kept in the event record (`store.OverlapOnlineTaken`; a reason a manager typed is shown as typed). The day
+  view shows it on the visit (block subtitle); `adapter.Store.Bookings` reads it only for a visit that meets another.
+  Red: `no translated text of its own`; `overlap reasons map["a":"" "b":"" "c":""]`.
+- **B4-L1.** `TestAnUndoOfACancelledVisitNamesNoTime` (holds only when the visit holds time) and
+  `TestAnOverrideStaysWhileAVisitItNamesIsStillThere` (ClearOverlaps keeps an override beside a visit it names); each
+  fails with its mutant applied (checked).
+- Tests: `src/adapter`, `src/calendar`, `src/online`, `src/store`, `locales` ok; vet clean; golangci-lint findings are
+  all in lines this round did not touch. Not run: a real till.

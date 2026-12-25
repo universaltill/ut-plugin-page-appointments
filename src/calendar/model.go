@@ -5,6 +5,7 @@ import (
 
 	"github.com/universaltill/ut-plugin-page-appointments/src/engine"
 	"github.com/universaltill/ut-plugin-page-appointments/src/money"
+	"github.com/universaltill/ut-plugin-page-appointments/src/store"
 )
 
 // Booking is an appointment plus the one personal field the till keeps.
@@ -167,4 +168,14 @@ type Deps struct {
 	// name, active) for the manager's link page; nil or an error: the link
 	// page says the till did not share the list.
 	Users func() ([]TillUser, error)
+}
+
+// overlapText is the reason two visits share a time, in the shop's language:
+// a reason the plugin recorded itself is shown by its key; one a manager
+// typed is shown as typed (review round 4 of ut-docs#8351, B4-L2).
+func (e *env) overlapText(reason string) string {
+	if reason == store.OverlapOnlineTaken {
+		return e.t.s("appt.cal.overlap.online_taken")
+	}
+	return reason
 }

@@ -45,7 +45,7 @@ const (
 const ForcedActor = "online-booking"
 
 // forcedReason is that event's reason: a fixed text, never client detail.
-const forcedReason = "Confirmed online while this time was taken"
+const forcedReason = store.OverlapOnlineTaken
 
 var (
 	bookingIDRe = regexp.MustCompile(`^[0-9a-f][0-9a-f-]{15,63}$`)

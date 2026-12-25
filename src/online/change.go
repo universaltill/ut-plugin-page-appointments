@@ -266,7 +266,7 @@ func (h Handler) MoveUndone(ctx context.Context, raw []byte) (json.RawMessage, e
 
 // clearReason is the reason of the event that clears an override: a fixed
 // text, never client detail.
-const clearReason = "No longer two visits at this time: the other visit went back to its time"
+const clearReason = store.OverlapCleared
 
 // declinedAt is a declined undo answer that says where the visit is.
 func declinedAt(reason string, b store.Booking) Reply {
