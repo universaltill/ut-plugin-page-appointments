@@ -232,11 +232,12 @@ func TestManifestCarriesTheHandoffSeam(t *testing.T) {
 	if err := json.Unmarshal(b, &m); err != nil {
 		t.Fatal(err)
 	}
-	if m.Version != "0.6.0" { // 0.6.0: online booking (feed P, booking events; ut-docs#8637)
+	if m.Version != "0.7.0" { // 0.7.0: the client's own link (ut-docs#8351); 0.6.0 online booking (ut-docs#8637)
 		t.Errorf("version %s", m.Version)
 	}
 	want := map[string]string{"ui.view.ask": "view", "ui.action.ask": "view", "sale.completed": "sale.completed", "customer.erased": "customer.erased",
-		app.BookingCreatedEvent: "booking.created", app.OnlinePageEvent: "online.page", app.AvailabilityWantedEvent: "availability.wanted"}
+		app.BookingCreatedEvent: "booking.created", app.OnlinePageEvent: "online.page", app.AvailabilityWantedEvent: "availability.wanted",
+		app.BookingCancelledEvent: "booking.cancelled", app.BookingMoveEvent: "booking.move", app.MoveUndoneEvent: "booking.move_undone"}
 	if len(m.Hooks) != len(want) {
 		t.Errorf("hooks %+v", m.Hooks)
 	}

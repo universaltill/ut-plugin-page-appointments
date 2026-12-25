@@ -661,6 +661,10 @@ func (e *env) gridComponent(s calState, m gridModel, free map[int]map[string]map
 			if b.b.State != engine.Booked && b.b.State != engine.Confirmed {
 				sub += " · " + e.stateWord(b.b.State)
 			}
+			if b.b.Overlap != "" {
+				// why two visits share this time, on the visit itself (B4-L2)
+				sub += " · " + e.t.s("appt.cal.two_visits", e.overlapText(b.b.Overlap))
+			}
 			x["subtitle"] = Lit(sub)
 			if b.b.State == engine.Completed {
 				x["muted"] = true

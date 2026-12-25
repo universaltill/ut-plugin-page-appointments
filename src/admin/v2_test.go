@@ -3,6 +3,7 @@ package admin_test
 import (
 	"encoding/json"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -257,5 +258,40 @@ func TestSettings_OnlinePageLink(t *testing.T) {
 	if !strings.Contains(string(b), `{"key":"appointments.admin.settings.online_page"}`) ||
 		!strings.Contains(string(b), `{"type":"text","text":{"literal":"https://booking.example/abc"}}`) {
 		t.Fatalf("link not drawn as text: %s", b)
+	}
+}
+
+// How late a client may still change an online booking (ut-docs#8351): not
+// stored until a manager changes it, so nothing new goes to the cloud.
+func TestSelfCutoffSetting(t *testing.T) {
+	h, repo := newHandler(t)
+	h.CloudTakes = func(f string) bool { return f == "self_cutoff_min" } // the cloud takes it
+	b, _ := json.Marshal(view(t, h, admin.ViewSettings, ""))
+	if !strings.Contains(string(b), `"name":"online_self_cutoff"`) {
+		t.Fatal("the form lacks online_self_cutoff")
+	}
+	form := map[string]any{"slot_step_min": "15", "no_show_grace_min": "15", "late_cancel_hours": "24", "overrun_min": "10",
+		"retention_days": "90", "shop_zone": "Europe/London", "currency": "GBP", "online_self_cutoff": "1440"}
+	save := func(v string) *int {
+		t.Helper()
+		form["online_self_cutoff"] = v
+		wantNotice(t, act(t, h, admin.ViewSettings, admin.ActSaveSettings, form), "info", "appointments.admin.saved")
+		s, err := repo.Settings(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.SelfCutoffMin
+	}
+	if got := save("1440"); got != nil {
+		t.Fatalf("the default was stored: %d", *got)
+	}
+	for _, v := range []string{"-1", "0", "1440"} {
+		if got := save(v); got == nil || strconv.Itoa(*got) != v {
+			t.Fatalf("%s: %v", v, got)
+		}
+	}
+	form["online_self_cutoff"] = "-5"
+	if n, _ := firstNotice(act(t, h, admin.ViewSettings, admin.ActSaveSettings, form)); n.Level != "error" {
+		t.Fatal("-5 accepted")
 	}
 }

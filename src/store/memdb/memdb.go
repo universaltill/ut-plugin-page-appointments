@@ -691,6 +691,22 @@ func (d *DB) Query(_ context.Context, q string, a ...any) ([]byte, error) {
 			}
 		}
 		rows = project(m, "id", "appointment_id", "at", "actor_user_id", "kind", "from_state", "to_state", "reason", "conflicting_ids")
+	case store.SQLListOverridesFor:
+		var ids []string
+		if err := json.Unmarshal([]byte(asStr(a[0])), &ids); err != nil {
+			return nil, err
+		}
+		want := map[string]bool{}
+		for _, id := range ids {
+			want[id] = true
+		}
+		var m []rec
+		for _, r := range d.tables["appointment_events"] {
+			if r["kind"] == "conflict_override" && want[asStr(r["appointment_id"])] {
+				m = append(m, r)
+			}
+		}
+		rows = project(m, "appointment_id", "reason", "conflicting_ids")
 	case store.SQLNamedPage:
 		after, limit := asStr(a[0]), int(asInt(a[1]))
 		for _, r := range sorted(d.tables["appointments"], sortKeys("id")) {

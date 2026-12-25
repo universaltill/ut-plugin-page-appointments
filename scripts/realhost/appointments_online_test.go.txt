@@ -341,6 +341,32 @@ func TestAppointmentsRealHost_Online_8637(t *testing.T) {
 		t.Fatalf("a withdrawn feed was not put again on the next tick: %+v", rows)
 	}
 
+	// 4e. the client's own changes (ut-docs#8351): a move answers yes and the
+	// visit stands at the new time only; a cancel frees it. Both queue a new
+	// feed at once.
+	const mine = "bbbb0a1b3c4d5e6f708192a3b4c5d6e7"
+	if got := must(created, booking(mine, start)); got != `{"result":"accepted"}` {
+		t.Fatalf("booking to change: %s", got)
+	}
+	to := start.Add(90 * time.Minute)
+	move := map[string]any{"v": 1, "change_id": "cccc0a1b3c4d5e6f708192a3b4c5d6e7", "booking_id": mine, "from_starts_at": start.Format(time.RFC3339),
+		"starts_at": to.Format(time.RFC3339), "ends_at": to.Add(35 * time.Minute).Format(time.RFC3339), "resource_id": rid[1],
+		"expires_at": time.Now().UTC().Add(2 * time.Hour).Format(time.RFC3339)}
+	for i := 0; i < 2; i++ { // delivered twice, applied once
+		if got := must(id+".booking.move", move); got != `{"result":"accepted"}` {
+			t.Fatalf("move reply %s", got)
+		}
+	}
+	if p := read(queued()[0].Payload); len(p.Busy) != 1 || !p.Busy[0].Start.Equal(to) {
+		t.Fatalf("busy after the move: %s", queued()[0].Payload)
+	}
+	if got := must(id+".booking.cancelled", map[string]any{"v": 1, "change_id": "dddd0a1b3c4d5e6f708192a3b4c5d6e7", "booking_id": mine, "starts_at": to.Format(time.RFC3339)}); got != `{"result":"accepted"}` {
+		t.Fatalf("cancel reply %s", got)
+	}
+	if p := read(queued()[0].Payload); len(p.Busy) != 0 {
+		t.Fatalf("busy after the client's cancel: %s", queued()[0].Payload)
+	}
+
 	// 5. a plan without online booking: the gate answers "not now" and the tick stays clean
 	SetCloudRecordsEnv(apptCloudEnv{plan: false})
 	act("appointments.services", "save_service", map[string]any{"sku": "cut", "duration_min": "45", "buffer_min": "5", "all_resources": true, "active": true})

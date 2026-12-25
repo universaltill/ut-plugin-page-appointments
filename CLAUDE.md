@@ -136,7 +136,11 @@ writer). Manifest contract: ut-docs `reference/plugin-manifest.md`.
   before anything else, so a replay answers the same. A `requested`
   booking is refused by `engine.VisitAt` plus the locked protected times; a
   `confirmed` one is never refused (override event, actor
-  `online.ForcedActor`). `<id>.online.page` stores the page link (https
+  `online.ForcedActor`). `<id>.booking.cancelled`, `<id>.booking.move` and
+  `<id>.booking.move_undone` (0.7.0, puts back a move the cloud refused)
+  (`src/online/change.go`, ut-docs#8351) are the client's own changes: a
+  change's answer is a row of `online_bookings` too, keyed by the change id,
+  with no appointment. `<id>.online.page` stores the page link (https
   only). Lead time and horizon are on the Settings page; auto-confirm, "new
   persons online" and a type's "Bookable online" are still stored but not
   shown or read. `min_pos_version` is 0.45.1, the first till release that can

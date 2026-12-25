@@ -402,6 +402,14 @@ func TestLocale_EveryKeyDefinedAndUsed(t *testing.T) {
 	for _, k := range []string{"col.to", "err_order", "err_overlap", "err_overnight", "err_range"} {
 		used["appointments.admin.hours."+k] = true
 	}
+	// drawn only where the cloud takes the cut-off or refused an upload
+	// (TestTheSettingsPageFollowsTheCloud draws both)
+	for k := range en {
+		if strings.HasPrefix(k, "appointments.admin.settings.self_cutoff.") {
+			used[k] = true
+		}
+	}
+	used["appointments.admin.settings.field.self_cutoff"], used["appointments.admin.settings.online_refused"] = true, true
 	var missing, unused []string
 	for k := range used {
 		if _, ok := en[k]; !ok {

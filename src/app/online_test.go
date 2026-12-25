@@ -336,11 +336,14 @@ func TestOnlineNamesMatchTheManifest(t *testing.T) {
 	for _, hk := range m.Hooks {
 		hooks[hk.Event] = true
 	}
-	if !hooks[app.BookingCreatedEvent] || !hooks[app.OnlinePageEvent] || !hooks[app.AvailabilityWantedEvent] {
+	if !hooks[app.BookingCreatedEvent] || !hooks[app.OnlinePageEvent] || !hooks[app.AvailabilityWantedEvent] ||
+		!hooks[app.BookingCancelledEvent] || !hooks[app.BookingMoveEvent] || !hooks[app.MoveUndoneEvent] {
 		t.Fatalf("hooks %+v", m.Hooks)
 	}
 	if app.BookingCreatedEvent != app.PluginID+".booking.created" || app.OnlinePageEvent != app.PluginID+".online.page" ||
-		app.AvailabilityWantedEvent != app.PluginID+".availability.wanted" {
+		app.AvailabilityWantedEvent != app.PluginID+".availability.wanted" ||
+		app.BookingCancelledEvent != app.PluginID+".booking.cancelled" || app.BookingMoveEvent != app.PluginID+".booking.move" ||
+		app.MoveUndoneEvent != app.PluginID+".booking.move_undone" {
 		t.Fatal("event names differ from the contract")
 	}
 }
@@ -803,5 +806,130 @@ func TestTheCloudCanAskForTheFeedAgain(t *testing.T) {
 	h.Replica = true
 	if _, err := want(); err == nil || puts() != 2 {
 		t.Fatalf("a replica: %v, %d puts", err, puts())
+	}
+}
+
+// The client's own cancel and move (ut-docs#8351): the visit changes, the
+// answer goes back, and the cloud gets a fresh availability at once.
+func TestClientChangesAreAppliedAndPublished(t *testing.T) {
+	r, h := onlineRig(t)
+	r.send(t, app.BookingCreatedEvent, bookingEvent(onlineID, 10, 0))
+	busyAt := func() string { return queued(t, h).Busy[0].Start.UTC().Format("15:04") }
+	if busyAt() != "10:00" {
+		t.Fatalf("busy %+v", queued(t, h).Busy)
+	}
+	if out := r.send(t, app.BookingMoveEvent, map[string]any{"v": 1, "change_id": "c0c00a1b3c4d5e6f708192a3b4c5d6e7", "booking_id": onlineID,
+		"from_starts_at": "2026-01-15T10:00:00Z", "starts_at": "2026-01-15T12:00:00Z", "ends_at": "2026-01-15T12:30:00Z",
+		"resource_id": "st1", "expires_at": "2026-01-14T11:00:00Z"}); out != `{"result":"accepted"}` {
+		t.Fatal(out)
+	}
+	if busyAt() != "12:00" {
+		t.Fatalf("busy after the move %+v", queued(t, h).Busy)
+	}
+	if out := r.send(t, app.BookingCancelledEvent, map[string]any{"v": 1, "change_id": "c1c10a1b3c4d5e6f708192a3b4c5d6e7", "booking_id": onlineID,
+		"starts_at": "2026-01-15T12:00:00Z"}); out != `{"result":"accepted"}` {
+		t.Fatal(out)
+	}
+	if p := queued(t, h); len(p.Busy) != 0 {
+		t.Fatalf("busy after the cancel %+v", p.Busy)
+	}
+}
+
+// The clinic label pack marks the feed as special category (ut-docs#8351,
+// #8286); the other packs do not.
+func TestTheClinicPackMarksTheFeed(t *testing.T) {
+	r, h := onlineRig(t)
+	repo := store.New(r.db, nil, nil, "main")
+	ctx := context.Background()
+	set, err := repo.Settings(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	set.LabelPack = "barber"
+	if err := repo.SaveSettings(ctx, set); err != nil {
+		t.Fatal(err)
+	}
+	tellAccepts(t, r)
+	r.send(t, app.TickEvent, map[string]any{})
+	if queued(t, h).Policy.SpecialCategory {
+		t.Fatal("a barber is marked")
+	}
+	set.LabelPack = "clinic"
+	if err := repo.SaveSettings(ctx, set); err != nil {
+		t.Fatal(err)
+	}
+	r.send(t, app.TickEvent, map[string]any{})
+	if !queued(t, h).Policy.SpecialCategory {
+		t.Fatal("a clinic is not marked")
+	}
+}
+
+// tellAccepts is the cloud's online.page with the optional feed fields it
+// decodes.
+func tellAccepts(t *testing.T, r *rig, accepts ...string) {
+	t.Helper()
+	if accepts == nil {
+		accepts = []string{"self_cutoff_min", "special_category"}
+	}
+	key := strings.Repeat("cd", 16)
+	if out := r.send(t, app.OnlinePageEvent, map[string]any{"v": 1, "public_key": key, "url": "https://booking.universaltill.com/" + key, "accepts": accepts}); out != `{"result":"ok"}` {
+		t.Fatalf("reply %s", out)
+	}
+}
+
+// Review of 2026-12-24 (B-M2): an optional feed field goes to the cloud only
+// after the cloud said it decodes it; an older cloud refuses the whole upload
+// and the diary it offers from freezes.
+func TestOptionalFieldsWaitUntilTheCloudTakesThem(t *testing.T) {
+	r, h := onlineRig(t)
+	repo := store.New(r.db, nil, nil, "main")
+	ctx := context.Background()
+	set, err := repo.Settings(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cut := 60
+	set.LabelPack, set.SelfCutoffMin = "clinic", &cut
+	if err := repo.SaveSettings(ctx, set); err != nil {
+		t.Fatal(err)
+	}
+	r.send(t, app.TickEvent, map[string]any{})
+	if p := queued(t, h); p.Policy.SelfCutoffMin != nil || p.Policy.SpecialCategory {
+		t.Fatalf("sent before the cloud took them: %+v", p.Policy)
+	}
+	tellAccepts(t, r, "special_category")
+	r.send(t, app.TickEvent, map[string]any{})
+	if p := queued(t, h); p.Policy.SelfCutoffMin != nil || !p.Policy.SpecialCategory {
+		t.Fatalf("only special_category: %+v", p.Policy)
+	}
+	tellAccepts(t, r)
+	r.send(t, app.TickEvent, map[string]any{})
+	if p := queued(t, h); p.Policy.SelfCutoffMin == nil || *p.Policy.SelfCutoffMin != 60 {
+		t.Fatalf("both: %+v", p.Policy)
+	}
+}
+
+// The cut-off setting is shown only where the cloud takes it, and an upload
+// the cloud refused is shown to the shop.
+func TestTheSettingsPageFollowsTheCloud(t *testing.T) {
+	cloud := &refusingCloud{}
+	r, _ := onlineRigWith(t, cloud)
+	settings := func() string {
+		return r.send(t, "ui.view.ask", map[string]any{"view": "appointments.settings", "locale": "en",
+			"operator": map[string]any{"user_id": "u1", "role": "manager"}})
+	}
+	if strings.Contains(settings(), "online_self_cutoff") {
+		t.Fatal("the cut-off is offered before the cloud takes it")
+	}
+	tellAccepts(t, r)
+	if !strings.Contains(settings(), "online_self_cutoff") {
+		t.Fatal("the cut-off is missing")
+	}
+	if strings.Contains(settings(), "appointments.admin.settings.online_refused") {
+		t.Fatal("a refusal shown without one")
+	}
+	cloud.refusal = "invalid_request"
+	if !strings.Contains(settings(), "appointments.admin.settings.online_refused") {
+		t.Fatalf("the refused upload is not shown: %s", settings())
 	}
 }

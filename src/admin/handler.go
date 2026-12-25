@@ -68,6 +68,13 @@ type Handler struct {
 	// OnlinePage is the shop's public booking page link (ut-docs#8637), ""
 	// when there is none to show; nil shows none. It is drawn as text.
 	OnlinePage func() string
+	// CloudTakes reports whether the cloud said it decodes an optional field
+	// of the availability upload (online.page "accepts"); nil = none. The
+	// clients' cut-off is offered only where it does (review 2026-12-24).
+	CloudTakes func(field string) bool
+	// UploadRefused is the code the cloud last refused the availability
+	// upload with, "" when it was not refused; nil = not known.
+	UploadRefused func() string
 }
 
 // Error codes shown to the operator; each has a key
@@ -484,6 +491,17 @@ func (h *Handler) saveSettings(ctx context.Context, f formValues) error {
 			return err
 		}
 		*p.dst = n
+	}
+	// The clients' cut-off: the default stays unset until a manager has
+	// chosen another one, so it is not sent to a cloud that may not know it.
+	if _, ok := f.m["online_self_cutoff"]; ok {
+		n, err := f.intv("online_self_cutoff")
+		if err != nil {
+			return err
+		}
+		if n != store.DefaultSelfCutoffMin || cur.SelfCutoffMin != nil {
+			cur.SelfCutoffMin = &n
+		}
 	}
 	return h.Repo.SaveSettings(ctx, cur)
 }

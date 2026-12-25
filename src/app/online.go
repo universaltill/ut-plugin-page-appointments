@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/universaltill/ut-plugin-page-appointments/src/adapter"
 	"github.com/universaltill/ut-plugin-page-appointments/src/engine"
 	"github.com/universaltill/ut-plugin-page-appointments/src/feed"
+	"github.com/universaltill/ut-plugin-page-appointments/src/labels"
 	"github.com/universaltill/ut-plugin-page-appointments/src/online"
 	"github.com/universaltill/ut-plugin-page-appointments/src/store"
 )
@@ -28,7 +30,7 @@ import (
 
 // Version is the plugin version, sent as the feed's engine_version (a test
 // pins it to manifest.json).
-const Version = "0.6.0"
+const Version = "0.7.0"
 
 // Events the cloud sends through core's plugin event directive (manifest
 // hooks; a test pins both names).
@@ -38,6 +40,13 @@ const (
 	// AvailabilityWantedEvent: the cloud deleted its copy of the feed while
 	// its own switch or the plan was off, and wants it again (ut-docs#8705).
 	AvailabilityWantedEvent = PluginID + ".availability.wanted"
+	// The client's own changes through the link of a booking (ut-docs#8351):
+	// a cancel the cloud already made, and a move this till decides.
+	BookingCancelledEvent = PluginID + ".booking.cancelled"
+	BookingMoveEvent      = PluginID + ".booking.move"
+	// MoveUndoneEvent: the cloud could not keep a move this till made and
+	// asks it to put the visit back (review 2026-12-24, round 2).
+	MoveUndoneEvent = PluginID + ".booking.move_undone"
 )
 
 // Plugin settings a manager sets on the till's plugin settings form (the
@@ -59,7 +68,13 @@ const (
 	noteReleasedHold = "feed_released_hold"
 	notePageKey      = "online_public_key"
 	notePageURL      = "online_url"
+	// noteCloudAccepts: the optional feed fields the cloud said it decodes
+	// (online.page "accepts"), comma-separated (review 2026-12-24).
+	noteCloudAccepts = "cloud_accepts"
 )
+
+// optionalFields are the feed fields sent only to a cloud that takes them.
+var optionalFields = []string{"self_cutoff_min", "special_category"}
 
 // feedFreshness: an unchanged feed is put again after this long, so the
 // cloud knows the till is alive (it stops offering times after 72 hours).
@@ -243,8 +258,21 @@ func publishFeed(ctx context.Context, repo *store.Repository, d Deps, now time.T
 	if err != nil {
 		return err
 	}
+	takes, err := cloudTakes(ctx, repo)
+	if err != nil {
+		return err
+	}
 	in := feed.Input{Now: now, Zone: zone, ZoneName: set.ShopZone, Version: Version, Mode: strings.Trim(d.setting(SettingOnlineMode), `"`),
 		StepMin: set.SlotStepMin, LeadMin: set.Online.LeadMin, HorizonDays: set.Online.HorizonDays, Currency: set.Currency}
+	// An older cloud decodes strictly and refuses the whole upload with a
+	// field it does not know: such a field goes only to a cloud that said it
+	// takes it (review 2026-12-24, B-M2).
+	if takes("self_cutoff_min") {
+		in.SelfCutoffMin = set.SelfCutoffMin
+	}
+	if takes("special_category") {
+		in.SpecialCategory = labels.Get(set.LabelPack).SpecialCategory
+	}
 	for _, r := range recs {
 		in.Resources = append(in.Resources, feed.Resource{Resource: r.Resource, Label: r.DisplayName})
 	}
@@ -344,16 +372,26 @@ func publishFeed(ctx context.Context, repo *store.Repository, d Deps, now time.T
 // errNotMain: a booking event reached a till that is not the writer.
 var errNotMain = errors.New("appointments: online bookings are applied on the main till only")
 
-// onBookingCreated applies a booking made on the public page and returns the
-// reply core posts back to the cloud. Afterwards the replica snapshot and
-// the feed are refreshed (the time is now busy); neither can fail the reply.
-func onBookingCreated(ctx context.Context, d Deps, repo *store.Repository, ids engine.IDGen, now time.Time, ev plugin.Event) (any, error) {
+// onBooking applies a booking made on the public page, or the client's own
+// change of one, and returns the reply core posts back to the cloud.
+// Afterwards the replica snapshot and the feed are refreshed (what is busy
+// changed); neither can fail the reply.
+func onBooking(ctx context.Context, d Deps, repo *store.Repository, ids engine.IDGen, now time.Time, ev plugin.Event) (any, error) {
 	if d.isReplica() {
 		return nil, errNotMain
 	}
 	h := online.Handler{Repo: repo, IDs: ids, Clock: fixedClock{now}, OriginTill: OriginTill,
 		Services: func() ([]online.Service, error) { return sellable(ctx, repo, d) }}
-	reply, err := h.Created(ctx, ev.Payload)
+	apply := h.Created
+	switch ev.Type {
+	case BookingCancelledEvent:
+		apply = h.Cancelled
+	case BookingMoveEvent:
+		apply = h.Move
+	case MoveUndoneEvent:
+		apply = h.MoveUndone
+	}
+	reply, err := apply(ctx, ev.Payload)
 	if err != nil {
 		return nil, err
 	}
@@ -390,12 +428,22 @@ func onOnlinePage(ctx context.Context, d Deps, repo *store.Repository, ev plugin
 		return nil, errNotMain
 	}
 	var p struct {
-		V         int    `json:"v"`
-		PublicKey string `json:"public_key"`
-		URL       string `json:"url"`
+		V         int      `json:"v"`
+		PublicKey string   `json:"public_key"`
+		URL       string   `json:"url"`
+		Accepts   []string `json:"accepts"`
 	}
 	if err := json.Unmarshal(ev.Payload, &p); err != nil || p.V != 1 || !pageKeyRe.MatchString(p.PublicKey) {
 		return nil, fmt.Errorf("appointments: bad online page event")
+	}
+	var takes []string
+	for _, f := range optionalFields {
+		if slices.Contains(p.Accepts, f) {
+			takes = append(takes, f)
+		}
+	}
+	if err := repo.SaveNote(ctx, noteCloudAccepts, strings.Join(takes, ",")); err != nil {
+		return nil, err
 	}
 	if err := repo.SaveNote(ctx, notePageKey, p.PublicKey); err != nil {
 		return nil, err
@@ -426,6 +474,28 @@ func onAvailabilityWanted(ctx context.Context, d Deps, repo *store.Repository, n
 
 // onlinePage reads the stored link for the Settings page ("" none, or while
 // online booking is off).
+// cloudTakes reads which optional feed fields the cloud said it decodes.
+func cloudTakes(ctx context.Context, repo *store.Repository) (func(string) bool, error) {
+	v, err := repo.Note(ctx, noteCloudAccepts)
+	if err != nil {
+		return nil, err
+	}
+	got := strings.Split(v, ",")
+	return func(f string) bool { return v != "" && slices.Contains(got, f) }, nil
+}
+
+// uploadRefused is the code the cloud last refused the feed with, for the
+// settings page; "" when it was not refused or it cannot be read.
+func uploadRefused(d Deps) func() string {
+	return func() string {
+		cr, ok := d.Cloud.(CloudRefusals)
+		if !ok || !d.onlineOn() {
+			return ""
+		}
+		return cr.LastRefusal(feed.Name)
+	}
+}
+
 func onlinePage(ctx context.Context, d Deps, repo *store.Repository) func() string {
 	return func() string {
 		if !d.onlineOn() {

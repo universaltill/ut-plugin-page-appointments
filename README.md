@@ -197,8 +197,32 @@ published until ADR-0221 is accepted and the owner enables publishing.
   the Settings page with the lead time and horizon fields. The event
   `<plugin id>.availability.wanted` makes the plugin put the snapshot at
   once: the cloud deleted its copy while its own switch or the plan was off
-  and is on again (ut-docs#8705). Not built yet:
-  client cancel and reschedule, deposits, a notice to staff for a double
+  and is on again (ut-docs#8705). A client's own changes (ut-docs#8351, `src/online/change.go`; the cloud's part is
+  behind a switch that is off): `<plugin id>.booking.cancelled` cancels the
+  visit, also one staff moved, unless it has begun (`visit_started`);
+  `<plugin id>.booking.move` moves it when the new time is free by the same
+  rules as a new online booking, else answers `declined` (`slot_taken`,
+  `changed_by_shop`, `visit_started`, `expired`, `unknown_booking`) and
+  changes nothing. The answer is kept in `online_bookings` under the change's
+  own id. `<plugin id>.booking.move_undone` (0.7.0) puts a visit this till
+  moved back to its old time when the cloud could not keep the move (the
+  till's yes arrived after the move ran out and the new time had been
+  confirmed to someone else); it is stored even beside another visit, with an
+  override event, as a booking the cloud confirmed is; the visit the cloud
+  confirmed at the new time then gets an override event naming no visit (the
+  overlap ended). It is not put back once the visit began, staff changed it
+  or the old time has begun (`visit_started`, `changed_by_shop`, `expired`);
+  that answer carries `holds` (where the visit is; `ends_at` is the end
+  without the cleanup time) so the cloud can show the client that time. A visit sharing its time with another shows the
+  override's reason in the calendar panel ("Two visits at this time: …"). The cloud gives the
+  client's link only to a till that reports 0.7.0 or later. The Settings page has the cut-off (until when a person who booked
+  may do so); it is in the feed (`policy.self_cutoff_min`) only once a
+  manager changed it and the cloud said it takes the field. The clinic pack
+  marks the feed `policy.special_category`, also only for a cloud that takes
+  it: the cloud lists the optional fields it decodes in `online.page`
+  (`accepts`), because an older cloud refuses the whole upload with a field it
+  does not know. The cut-off is shown on the Settings page only where the cloud
+  takes it, and a refused upload is shown there. Not built yet: deposits, a notice to staff for a double
   booking, the held appointment rows (feed H).
 - `engine.PublicAvailability` (free starts per service and day, vectors in
   `src/engine/testdata/public_availability_v1.json`) is kept for the shared

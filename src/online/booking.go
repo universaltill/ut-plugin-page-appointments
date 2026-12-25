@@ -45,7 +45,7 @@ const (
 const ForcedActor = "online-booking"
 
 // forcedReason is that event's reason: a fixed text, never client detail.
-const forcedReason = "Confirmed online while this time was taken"
+const forcedReason = store.OverlapOnlineTaken
 
 var (
 	bookingIDRe = regexp.MustCompile(`^[0-9a-f][0-9a-f-]{15,63}$`)
@@ -75,6 +75,21 @@ type Reply struct {
 	Result       string `json:"result"`
 	Reason       string `json:"reason,omitempty"`
 	DoubleBooked *bool  `json:"double_booked,omitempty"`
+	// Holds is where this till has the visit, in a declined
+	// booking.move_undone answer, so the cloud shows the client that time
+	// (review round 3, B3-M1); nil when the visit holds no time here.
+	Holds *Holds `json:"holds,omitempty"`
+}
+
+// Holds is a visit's time and staff on this till. EndsAt is the end of the
+// visit WITHOUT the cleanup time after it (decided 2026-12-25, review round 5
+// of ut-docs#8351, H2): a 25 minute service with 5 minutes of cleanup at 15:00
+// ends at 15:25, although the till keeps the staff until 15:30. The cloud
+// must compare it with the service length without its cleanup time.
+type Holds struct {
+	StartsAt   string `json:"starts_at"`
+	EndsAt     string `json:"ends_at"`
+	ResourceID string `json:"resource_id"`
 }
 
 // Service is a service of the shop that can be sold now (in the catalogue
@@ -265,8 +280,9 @@ func isV2(s engine.Service) bool { return len(s.Segments) > 0 || len(s.Requires)
 // and start, or the reason it cannot be booked. It mirrors the calendar's
 // booking form: the till's own service timing and catalogue price, working
 // hours, breaks, time off, existing bookings (engine.VisitAt) and locked
-// protected times.
-func (h Handler) plan(ctx context.Context, b booking) (engine.Appointment, string, error) {
+// protected times. The visit except, if any, is taken as not there (the one
+// a client moves).
+func (h Handler) plan(ctx context.Context, b booking, except string) (engine.Appointment, string, error) {
 	none := engine.Appointment{}
 	set, err := h.Repo.Settings(ctx)
 	if err != nil {
@@ -329,9 +345,11 @@ func (h Handler) plan(ctx context.Context, b booking) (engine.Appointment, strin
 	if err != nil {
 		return none, "", err
 	}
-	existing := make([]engine.Appointment, len(around))
-	for i, a := range around {
-		existing[i] = a.Appointment
+	existing := make([]engine.Appointment, 0, len(around))
+	for _, a := range around {
+		if a.ID != except {
+			existing = append(existing, a.Appointment)
+		}
 	}
 	req := engine.Request{Services: []engine.Service{svc.Service}, Lines: []engine.Line{line}}
 	slot, ok, err := engine.VisitAt(loc, day, search, req, existing, b.start)
@@ -367,7 +385,7 @@ func (h Handler) request(ctx context.Context, b booking) (string, error) {
 	if (!b.expires.IsZero() && !now.Before(b.expires)) || !b.start.After(now) {
 		return ReasonExpired, nil
 	}
-	cand, reason, err := h.plan(ctx, b)
+	cand, reason, err := h.plan(ctx, b, "")
 	if err != nil || reason != "" {
 		return reason, err
 	}
@@ -387,7 +405,7 @@ func (h Handler) request(ctx context.Context, b booking) (string, error) {
 // beside it with an override event naming the other one, the same flag a
 // manager's forced double booking carries. It reports whether it overlaps.
 func (h Handler) force(ctx context.Context, b booking) (bool, error) {
-	cand, reason, err := h.plan(ctx, b)
+	cand, reason, err := h.plan(ctx, b, "")
 	if err != nil {
 		return false, err
 	}
