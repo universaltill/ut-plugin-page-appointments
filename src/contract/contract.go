@@ -12,13 +12,13 @@ package contract
 
 import (
 	"errors"
-	"regexp"
 	"sort"
 	"strconv"
 	"time"
 	"unicode/utf8"
 
 	"github.com/universaltill/ut-plugin-page-appointments/src/engine"
+	"github.com/universaltill/ut-plugin-page-appointments/src/lazyre"
 )
 
 // Versions are the contract versions this plugin speaks, lowest first.
@@ -272,7 +272,7 @@ const (
 
 // keyRE is a namespaced key: at least two dot-separated lower-case parts
 // (the declarer's namespace, then the name).
-var keyRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*(\.[a-z0-9][a-z0-9_-]*)+$`)
+var keyRE = lazyre.New(`^[a-z0-9][a-z0-9_-]*(\.[a-z0-9][a-z0-9_-]*)+$`)
 
 // FieldDecl declares an extra field on a service, appointment or person. It
 // is stored by the plugin, never as a core column.
@@ -296,7 +296,7 @@ func ValidateDecl(d FieldDecl) error {
 	default:
 		return ErrInvalidDecl
 	}
-	if len(d.Key) > 80 || !keyRE.MatchString(d.Key) || !entities[d.Entity] || !fieldTypes[d.Type] ||
+	if len(d.Key) > 80 || !keyRE.Get().MatchString(d.Key) || !entities[d.Entity] || !fieldTypes[d.Type] ||
 		d.LabelKey == "" || len(d.LabelKey) > 120 {
 		return ErrInvalidDecl
 	}

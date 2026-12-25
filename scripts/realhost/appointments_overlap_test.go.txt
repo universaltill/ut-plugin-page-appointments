@@ -17,11 +17,13 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
 	"time"
+	_ "time/tzdata" // the slowed run's container has none
 
 	"github.com/tetratelabs/wazero"
 	"github.com/tetratelabs/wazero/api"
@@ -37,6 +39,21 @@ type apptCalls struct {
 	overrides          []int32 // db_query's answer to each read of the overrides
 	last               string
 	open               bool // the call running now reads the overrides
+	// where the time goes: each call's time in the host and answer size
+	began time.Time
+	first time.Time
+	host  time.Duration
+	each  []apptCall
+}
+
+type apptCall struct {
+	what string
+	took time.Duration
+	size int32
+	// own is what the plugin itself did after this call, until the next one
+	// (or the answer): reading the JSON, sorting, drawing.
+	own  time.Duration
+	done time.Time
 }
 
 func (c *apptCalls) NewFunctionListener(d api.FunctionDefinition) experimental.FunctionListener {
@@ -53,6 +70,14 @@ func (c *apptCalls) Before(_ context.Context, mod api.Module, d api.FunctionDefi
 	if len(d.ExportNames()) > 0 {
 		name = d.ExportNames()[0]
 	}
+	if n := len(c.each); n > 0 {
+		c.each[n-1].own = time.Since(c.each[n-1].done)
+	}
+	c.each = append(c.each, apptCall{what: name})
+	defer func() { c.began = time.Now() }()
+	if c.first.IsZero() {
+		c.first = time.Now()
+	}
 	if name != "db_query" && name != "db_exec" {
 		return
 	}
@@ -64,10 +89,18 @@ func (c *apptCalls) Before(_ context.Context, mod api.Module, d api.FunctionDefi
 		c.retries++ // the answer was longer than the guest's buffer
 	}
 	c.last = key
+	c.each[len(c.each)-1].what = name + " " + string(q)
 	c.open = strings.Contains(string(q), "kind = 'conflict_override'")
 }
 
 func (c *apptCalls) After(_ context.Context, _ api.Module, _ api.FunctionDefinition, r []uint64) {
+	took := time.Since(c.began)
+	c.host += took
+	e := &c.each[len(c.each)-1]
+	e.took, e.done = took, time.Now()
+	if len(r) > 0 {
+		e.size = int32(r[0])
+	}
 	if c.open {
 		c.overrides = append(c.overrides, int32(r[0]))
 		c.open = false
@@ -118,17 +151,42 @@ func TestAppointmentsRealHost_Overlap_8351(t *testing.T) {
 		out := map[string]int{}
 		for _, mode := range []string{"day", "week", "month"} {
 			var took []time.Duration
+			var last time.Duration
+			var began time.Time
 			var doc string
-			for i := 0; i < 5; i++ {
-				start := time.Now()
+			openings, spent := 5, time.Duration(0)
+			if os.Getenv("APPT_SLOW_READY") != "" {
+				openings = 15 // the slowed run's times scatter
+			}
+			for i := 0; i < openings; i++ {
+				start, before := time.Now(), cpuSpent()
+				began = start
 				doc = send("ui.view.ask", map[string]any{"view": "appointments.day", "locale": "en",
 					"params": map[string]string{"view": mode, "date": h.date, "staff": "all"}})
-				took = append(took, time.Since(start))
+				last = time.Since(start)
+				if n := len(calls.each); n > 0 {
+					calls.each[n-1].own = time.Since(calls.each[n-1].done)
+				}
+				spent += cpuSpent() - before
+				took = append(took, last)
 			}
 			sort.Slice(took, func(i, j int) bool { return took[i] < took[j] })
 			once := calls.db - calls.retries
+			t.Logf("MEASURED %s, %s view, last opening: %s in all, %s in the host, %s in the plugin; answer %d bytes",
+				what, mode, last.Round(time.Millisecond), calls.host.Round(time.Millisecond), (last - calls.host).Round(time.Millisecond), len(doc))
+			if len(calls.each) > 0 {
+				t.Logf("    before the first host call: %s", calls.first.Sub(began).Round(100*time.Microsecond))
+			}
+			for _, c := range calls.each {
+				if c.took+c.own >= 3*time.Millisecond || c.size > 64<<10 {
+					t.Logf("    host %6s, then plugin %6s, %7d bytes: %.170s", c.took.Round(100*time.Microsecond), c.own.Round(100*time.Microsecond), c.size, c.what)
+				}
+			}
 			t.Logf("MEASURED %s, %s view: %d host calls, %d of them database (%d asked again for a longer answer); overrides read %d time(s); median %s, slowest %s",
-				what, mode, calls.total, calls.db, calls.retries, len(calls.overrides), took[2].Round(time.Millisecond), took[4].Round(time.Millisecond))
+				what, mode, calls.total, calls.db, calls.retries, len(calls.overrides), took[len(took)/2].Round(time.Millisecond), took[len(took)-1].Round(time.Millisecond))
+			if spent > 0 {
+				t.Logf("MEASURED %s, %s view: %s of CPU time per opening", what, mode, (spent / time.Duration(openings)).Round(time.Millisecond))
+			}
 			if calls.db == 0 || calls.total > limit {
 				t.Errorf("%s, %s view: %d host calls, want 1 to %d", what, mode, calls.total, limit)
 			}
@@ -139,8 +197,20 @@ func TestAppointmentsRealHost_Overlap_8351(t *testing.T) {
 				}
 				reads++
 			}
-			if wantOverrides == 0 && reads != 0 || wantOverrides > 0 && (reads < 1 || reads > 2) {
+			for _, c := range calls.each {
+				if mode == "month" && c.size > 64<<10 {
+					t.Errorf("%s, month view: an answer of %d bytes, larger than the SDK's first buffer: %.80s", what, c.size, c.what)
+				}
+			}
+			if mode == "month" { // it shows no reason and reads none
+				if reads != 0 {
+					t.Errorf("%s, month view: the overrides were read %d times", what, reads)
+				}
+			} else if wantOverrides == 0 && reads != 0 || wantOverrides > 0 && (reads < 1 || reads > 2) {
 				t.Errorf("%s, %s view: the overrides were read %d times", what, mode, reads)
+			}
+			if n := strings.Count(doc, `more"`); mode == "month" && wantOverrides == 4 && n < 28 {
+				t.Errorf("%s, month view: only %d days count more visits than they name", what, n)
 			}
 			if got := strings.Count(doc, why); mode == "day" && got != wantOverrides {
 				t.Errorf("%s, day view: the reason is shown %d times, want %d: %s", what, got, wantOverrides, doc)
@@ -178,10 +248,32 @@ func TestAppointmentsRealHost_Overlap_8351(t *testing.T) {
 		h.act("appointments.resources", "save_resource", map[string]any{"resource": "_new", "name": n, "kind": "staff", "status": "active"})
 	}
 	apptBusyShop(h)
+	if ready := os.Getenv("APPT_SLOW_READY"); ready != "" {
+		measure("FULL SPEED, 30 visits and a double booking on every day", 4)
+		// scripts/realhost-slow.sh: the shop is built at full speed; wait
+		// until the CPU is limited, then measure. The host's deadline is
+		// lifted so that a view that is too slow is measured, not cut off.
+		if err := os.WriteFile(ready+".built", nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		for {
+			if _, err := os.Stat(ready); err == nil {
+				break
+			}
+			time.Sleep(200 * time.Millisecond)
+		}
+		w.timeout = 2 * time.Minute
+		measure("SLOWED, 30 visits and a double booking on every day", 4)
+		return
+	}
 	many := measure("30 visits and a double booking on every day", 4)
 	for mode := range one {
-		if one[mode] != none[mode]+1 || many[mode] != one[mode] {
-			t.Errorf("%s view: %d statements with no double booking, %d with one, %d in the busy shop: want one more, then the same", mode, none[mode], one[mode], many[mode])
+		more := 1
+		if mode == "month" {
+			more = 0
+		}
+		if one[mode] != none[mode]+more || many[mode] != one[mode] {
+			t.Errorf("%s view: %d statements with no double booking, %d with one, %d in the busy shop: want %d more, then the same", mode, none[mode], one[mode], many[mode], more)
 		}
 	}
 }
@@ -254,4 +346,13 @@ func apptBusyShop(h *apptEv) {
 	if err := tx.Commit(); err != nil {
 		h.t.Fatal(err)
 	}
+}
+
+// cpuSpent is the CPU time this container has used (0 outside one), which a
+// busy machine around it does not change as it changes the clock.
+func cpuSpent() time.Duration {
+	b, _ := os.ReadFile("/sys/fs/cgroup/cpu.stat")
+	var us int64
+	_, _ = fmt.Sscanf(string(b), "usage_usec %d", &us)
+	return time.Duration(us) * time.Microsecond
 }

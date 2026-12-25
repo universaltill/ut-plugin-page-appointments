@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -12,6 +11,7 @@ import (
 
 	"github.com/universaltill/ut-plugin-page-appointments/src/contract"
 	"github.com/universaltill/ut-plugin-page-appointments/src/engine"
+	"github.com/universaltill/ut-plugin-page-appointments/src/lazyre"
 )
 
 // Engine v2 storage (migration 0005, ut-docs#8341, #8342, #8354): holds and
@@ -39,10 +39,10 @@ func ValidKind(k string) bool {
 	return false
 }
 
-var typeCodeRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,39}$`)
+var typeCodeRE = lazyre.New(`^[a-z0-9][a-z0-9_-]{0,39}$`)
 
 func validType(code string) error {
-	if code == "" || typeCodeRE.MatchString(code) {
+	if code == "" || typeCodeRE.Get().MatchString(code) {
 		return nil
 	}
 	return ErrInvalidInput

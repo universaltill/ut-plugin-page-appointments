@@ -21,7 +21,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -29,6 +28,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/universaltill/ut-plugin-page-appointments/src/engine"
+	"github.com/universaltill/ut-plugin-page-appointments/src/lazyre"
 )
 
 // Name is the snapshot name in the manifest's cloud_records block.
@@ -79,12 +79,12 @@ var ErrNothingToOffer = errors.New("feed: no resource that serves")
 // ErrTooLarge: the snapshot is over MaxBytes even at a one-day horizon.
 var ErrTooLarge = errors.New("feed: snapshot over 256 KiB")
 
-var idRe = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,64}$`)
+var idRe = lazyre.New(`^[A-Za-z0-9._:-]{1,64}$`)
 
 // cloudIDRe is the cloud's booking id: 32 lowercase hex (ut-cloud
 // bookinghost.ValidKey). The cloud refuses a whole snapshot for one id of
 // another shape, so nothing else is ever listed.
-var cloudIDRe = regexp.MustCompile(`^[0-9a-f]{32}$`)
+var cloudIDRe = lazyre.New(`^[0-9a-f]{32}$`)
 
 // released keeps the ids of the cloud's shape, each once, in the given
 // order, at most MaxReleased. nil when there is none.
@@ -95,7 +95,7 @@ func released(ids []string) []string {
 		if len(out) == MaxReleased {
 			break
 		}
-		if cloudIDRe.MatchString(id) && !seen[id] {
+		if cloudIDRe.Get().MatchString(id) && !seen[id] {
 			seen[id] = true
 			out = append(out, id)
 		}
@@ -325,7 +325,7 @@ func serves(rs []Resource) []Resource {
 	}
 	var out []Resource
 	for _, r := range rs {
-		if !idRe.MatchString(r.ID) {
+		if !idRe.Get().MatchString(r.ID) {
 			continue
 		}
 		if engine.IsPerson(r.Kind) || (!person && r.Kind == engine.ResourceChair) {
@@ -429,7 +429,7 @@ func services(in Input, who []Resource) []ServiceRow {
 	seen := map[string]bool{}
 	for _, s := range svcs {
 		name := clean(s.Name, MaxNameBytes)
-		if !s.Active || seen[s.SKU] || !idRe.MatchString(s.SKU) || name == "" || !engine.LedByPerson(s.Service) ||
+		if !s.Active || seen[s.SKU] || !idRe.Get().MatchString(s.SKU) || name == "" || !engine.LedByPerson(s.Service) ||
 			s.PriceMinor < 0 || s.PriceMinor > MaxPriceMinor || len(out) == MaxServices {
 			continue
 		}

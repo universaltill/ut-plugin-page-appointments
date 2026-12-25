@@ -7,8 +7,10 @@ package locales
 import (
 	"embed"
 	"encoding/json"
-	"regexp"
 	"strings"
+
+	"github.com/universaltill/ut-plugin-page-appointments/src/flat"
+	"github.com/universaltill/ut-plugin-page-appointments/src/lazyre"
 )
 
 // EN is locales/en.json, the English source. Other locales come from Weblate
@@ -36,6 +38,10 @@ func load() map[string]map[string]string {
 		if err != nil {
 			panic("locales: " + err.Error())
 		}
+		if m, ok := texts(string(b)); ok {
+			out[strings.TrimSuffix(e.Name(), ".json")] = m
+			continue
+		}
 		m := map[string]string{}
 		if err := json.Unmarshal(b, &m); err != nil {
 			panic("locales: " + e.Name() + ": " + err.Error())
@@ -43,6 +49,23 @@ func load() map[string]map[string]string {
 		out[strings.TrimSuffix(e.Name(), ".json")] = m
 	}
 	return out
+}
+
+// texts reads a bundle of plain texts with the fast reader: every ask loads
+// the bundles, and encoding/json took a sixth of a calendar view (#8351).
+func texts(b string) (map[string]string, bool) {
+	o, ok := flat.Object(b)
+	if !ok {
+		return nil, false
+	}
+	m := make(map[string]string, len(o))
+	for k, v := range o {
+		if v.Kind != flat.String {
+			return nil, false
+		}
+		m[k] = v.Text
+	}
+	return m, true
 }
 
 // Bundles returns every embedded bundle by locale code (a copy of the map
@@ -70,7 +93,7 @@ func Lookup(locale, key string) string {
 	return key
 }
 
-var verbRE = regexp.MustCompile(`%[-+# 0-9.]*[a-zA-Z%]`)
+var verbRE = lazyre.New(`%[-+# 0-9.]*[a-zA-Z%]`)
 
 // SameVerbs reports whether two format strings have the same % verbs in the
 // same order (an escaped %% is ignored). A lone % or a %!x( marker is not a
@@ -90,7 +113,7 @@ func SameVerbs(english, translated string) bool {
 
 func verbs(s string) []string {
 	var out []string
-	for _, v := range verbRE.FindAllString(s, -1) {
+	for _, v := range verbRE.Get().FindAllString(s, -1) {
 		if v != "%%" {
 			out = append(out, v[len(v)-1:])
 		}

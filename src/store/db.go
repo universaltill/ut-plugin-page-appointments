@@ -21,6 +21,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+
+	"github.com/universaltill/ut-plugin-page-appointments/src/flat"
 )
 
 // DB is the subset of the host database the repository needs. Placeholders
@@ -75,6 +77,9 @@ func query(ctx context.Context, db DB, q string, args ...any) ([]row, error) {
 	if len(b) == 0 {
 		return nil, nil
 	}
+	if rows, ok := flatRows(string(b)); ok {
+		return rows, nil
+	}
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.UseNumber()
 	var rows []row
@@ -82,6 +87,33 @@ func query(ctx context.Context, db DB, q string, args ...any) ([]row, error) {
 		return nil, fmt.Errorf("store: decode rows: %w", err)
 	}
 	return rows, nil
+}
+
+// flatRows reads the answer the host gives, rows of plain values, with the
+// fast reader. Anything else is left to encoding/json.
+func flatRows(b string) ([]row, bool) {
+	t, ok := flat.Table(b)
+	if !ok {
+		return nil, false
+	}
+	rows := make([]row, len(t.Vals))
+	for i, vals := range t.Vals {
+		r := make(row, len(vals))
+		for j, v := range vals {
+			switch v.Kind {
+			case flat.Null:
+				r[t.Cols[j]] = nil
+			case flat.String:
+				r[t.Cols[j]] = v.Text
+			case flat.Number:
+				r[t.Cols[j]] = json.Number(v.Text)
+			case flat.Bool:
+				r[t.Cols[j]] = v.Text == "true"
+			}
+		}
+		rows[i] = r
+	}
+	return rows, true
 }
 
 func b2i(b bool) int {

@@ -97,6 +97,30 @@ func (f *fakeStore) Bookings(from, to time.Time) ([]Booking, error) {
 	return out, nil
 }
 
+func (f *fakeStore) Month(bounds []time.Time, perDay int, pick func(InUse) []string) (Month, error) {
+	bs, err := f.Bookings(bounds[0], bounds[len(bounds)-1])
+	if err != nil {
+		return Month{}, err
+	}
+	sortBookings(bs)
+	on := map[string]bool{}
+	for _, id := range pick(inUse(bs)) {
+		on[id] = true
+	}
+	m := Month{Count: make([]int, len(bounds)-1)}
+	for i := range m.Count {
+		for _, b := range bs {
+			if !shown(b) || !on[b.ResourceID] || b.Start.Before(bounds[i]) || !b.Start.Before(bounds[i+1]) {
+				continue
+			}
+			if m.Count[i]++; m.Count[i] <= perDay {
+				m.First = append(m.First, b)
+			}
+		}
+	}
+	return m, nil
+}
+
 func (f *fakeStore) Booking(id string) (Booking, bool, error) {
 	b, ok := f.rows[id]
 	if !ok || f.superseded[id] {

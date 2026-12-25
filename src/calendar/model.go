@@ -91,6 +91,32 @@ type Change struct {
 	Enqueue *Queued
 }
 
+// InUse is who has a visit the calendar draws in a range: who leads one, and
+// who any holds (the lead included).
+type InUse struct{ Leads, Held map[string]bool }
+
+// inUse reads InUse off bookings already read.
+func inUse(bs []Booking) InUse {
+	u := InUse{Leads: map[string]bool{}, Held: map[string]bool{}}
+	for _, b := range bs {
+		if shown(b) {
+			u.Leads[b.ResourceID] = true
+			for _, h := range engine.HoldsOf(b.Appointment) {
+				u.Held[h.ResourceID] = true
+			}
+		}
+	}
+	return u
+}
+
+// Month is the month view's read: the visits of each day, and the first of
+// them by start then id. A visit in First has only its id, resource, start,
+// state, first name and customer.
+type Month struct {
+	Count []int
+	First []Booking
+}
+
 // Store is what the calendar needs from persistence; adapter.Store implements
 // it on store.Repository (ut-docs#7208). Bookings returns the current rows
 // (never superseded ones, any state) that overlap [from, to). Booking returns
@@ -107,6 +133,11 @@ type Store interface {
 	// off the overlay offers no "Take to till" suggestions (ut-docs#7115).
 	Handoff() (bool, error)
 	Bookings(from, to time.Time) ([]Booking, error)
+	// Month reads what the month view shows of the days between bounds (each
+	// day's start and, last, the end of the last day), not every visit:
+	// a busy month is over a thousand. pick is told who is in use there and
+	// answers whose visits (as the lead) are counted and named.
+	Month(bounds []time.Time, perDay int, pick func(InUse) []string) (Month, error)
 	Booking(id string) (Booking, bool, error)
 	Queue() ([]Queued, error)
 	Commit(Change) error

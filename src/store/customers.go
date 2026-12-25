@@ -4,8 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"regexp"
 	"time"
+
+	"github.com/universaltill/ut-plugin-page-appointments/src/lazyre"
 )
 
 // Customer links (migration 0008, owner 2026-12-16). A booking row may name
@@ -24,10 +25,10 @@ const (
 // MaxCustomerLinkIDs bounds one lookup (a day or week of the calendar).
 const MaxCustomerLinkIDs = 1000
 
-var customerRefRE = regexp.MustCompile(`^[A-Za-z0-9-]{1,64}$`)
+var customerRefRE = lazyre.New(`^[A-Za-z0-9-]{1,64}$`)
 
 // ValidCustomerRef reports whether s has the shape of core's customer id.
-func ValidCustomerRef(s string) bool { return customerRefRE.MatchString(s) }
+func ValidCustomerRef(s string) bool { return customerRefRE.Get().MatchString(s) }
 
 // CustomerLink is one booking row's customer.
 type CustomerLink struct {

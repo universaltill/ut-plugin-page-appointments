@@ -17,13 +17,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/universaltill/ut-plugin-page-appointments/src/engine"
+	"github.com/universaltill/ut-plugin-page-appointments/src/lazyre"
 	"github.com/universaltill/ut-plugin-page-appointments/src/money"
 	"github.com/universaltill/ut-plugin-page-appointments/src/store"
 )
@@ -48,8 +48,8 @@ const ForcedActor = "online-booking"
 const forcedReason = store.OverlapOnlineTaken
 
 var (
-	bookingIDRe = regexp.MustCompile(`^[0-9a-f][0-9a-f-]{15,63}$`)
-	refRe       = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,64}$`)
+	bookingIDRe = lazyre.New(`^[0-9a-f][0-9a-f-]{15,63}$`)
+	refRe       = lazyre.New(`^[A-Za-z0-9._:-]{1,64}$`)
 )
 
 // Created is the payload of the booking.created event (version 1).
@@ -147,11 +147,11 @@ func parse(raw []byte) (booking, error) {
 	switch {
 	case ev.V != 1:
 		return bad("version")
-	case !bookingIDRe.MatchString(ev.BookingID):
+	case !bookingIDRe.Get().MatchString(ev.BookingID):
 		return bad("booking_id")
-	case !refRe.MatchString(ev.SKU):
+	case !refRe.Get().MatchString(ev.SKU):
 		return bad("sku")
-	case !refRe.MatchString(ev.ResourceID):
+	case !refRe.Get().MatchString(ev.ResourceID):
 		return bad("resource_id")
 	case ev.CloudSeq < 0 || ev.PriceMinor < 0:
 		return bad("number")
