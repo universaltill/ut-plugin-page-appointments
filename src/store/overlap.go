@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"time"
 
@@ -67,24 +68,69 @@ func (r *Repository) OverlapReason(ctx context.Context, id string) (string, erro
 	if err != nil {
 		return "", err
 	}
-	if e, ok, err := r.lastOverride(ctx, id); err != nil {
-		return "", err
-	} else if ok && slices.ContainsFunc(around, func(o Booking) bool { return o.ID != id && slices.Contains(e.ConflictingIDs, o.ID) }) {
-		return e.Reason, nil
-	}
-	for _, o := range around {
-		if o.ID == id {
+	reasons, err := r.OverlapReasons(ctx, around)
+	return reasons[id], err
+}
+
+// OverlapReasons is OverlapReason for every row of a view, keyed by row id;
+// a row without a reason is absent. rows are the view's current rows in the
+// order Current lists them (by start). Only live rows that share staff or a
+// room at the same time are looked at: an override names no other. Their
+// overrides are read in ONE host call, whatever the number of rows, and in
+// none when no two rows share anything (review round 5, H1: some calls for
+// each visit passed the host's deadline on an ordinary day).
+func (r *Repository) OverlapReasons(ctx context.Context, rows []Booking) (map[string]string, error) {
+	beside := map[string][]string{} // row id -> the rows it shares with, in order
+	for i, a := range rows {
+		if !a.State.Holds() {
 			continue
 		}
-		e, ok, err := r.lastOverride(ctx, o.ID)
-		if err != nil {
-			return "", err
-		}
-		if ok && slices.Contains(e.ConflictingIDs, id) {
-			return e.Reason, nil
+		for _, b := range rows[i+1:] {
+			if !b.Start.Before(a.End) {
+				break // by start: no later row meets a
+			}
+			if b.State.Holds() && a.Start.Before(b.End) && engine.Overlap(a.Appointment, b.Appointment) {
+				beside[a.ID] = append(beside[a.ID], b.ID)
+				beside[b.ID] = append(beside[b.ID], a.ID)
+			}
 		}
 	}
-	return "", nil
+	if len(beside) == 0 {
+		return nil, nil
+	}
+	ids := make([]string, 0, len(beside))
+	for id := range beside {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	raw, err := json.Marshal(ids)
+	if err != nil {
+		return nil, err
+	}
+	found, err := query(ctx, r.db, SQLListOverridesFor, string(raw))
+	if err != nil {
+		return nil, err
+	}
+	last := make(map[string]engine.Event, len(found))
+	for _, w := range found { // in insert order: the last one of a row stays
+		e := engine.Event{Reason: w.str("reason")}
+		_ = json.Unmarshal([]byte(w.str("conflicting_ids")), &e.ConflictingIDs)
+		last[w.str("appointment_id")] = e
+	}
+	out := map[string]string{}
+	for id, others := range beside {
+		if e := last[id]; slices.ContainsFunc(others, func(o string) bool { return slices.Contains(e.ConflictingIDs, o) }) {
+			out[id] = e.Reason
+			continue
+		}
+		for _, o := range others {
+			if e := last[o]; slices.Contains(e.ConflictingIDs, id) {
+				out[id] = e.Reason
+				break
+			}
+		}
+	}
+	return out, nil
 }
 
 // ClearOverlaps writes the clearing override event on every live row whose

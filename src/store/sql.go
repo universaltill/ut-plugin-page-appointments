@@ -83,6 +83,11 @@ const (
 	SQLInsertEvent   = `INSERT INTO appointment_events (id, appointment_id, at, actor_user_id, kind, from_state, to_state, reason, conflicting_ids) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)`
 	SQLListEvents    = `SELECT id, appointment_id, at, actor_user_id, kind, from_state, to_state, reason, conflicting_ids FROM appointment_events WHERE appointment_id = ?1 ORDER BY rowid`
 
+	// SQLListOverridesFor lists the conflict overrides of the rows named in
+	// ?1 (a JSON array of ids), oldest first: one host call for a view's
+	// double bookings (ut-docs#8351, review round 5 H1).
+	SQLListOverridesFor = `SELECT appointment_id, reason, conflicting_ids FROM appointment_events WHERE kind = 'conflict_override' AND appointment_id IN (SELECT value FROM json_each(?1)) ORDER BY rowid`
+
 	// The purge, erasure and reconcile statements never read the table in one
 	// result: the host caps a result at 1 MiB (plugindb MaxResultBytes). They
 	// page by keyset (id > ?1 LIMIT ?2) and select only what they need.

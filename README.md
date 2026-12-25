@@ -212,8 +212,8 @@ published until ADR-0221 is accepted and the owner enables publishing.
   confirmed at the new time then gets an override event naming no visit (the
   overlap ended). It is not put back once the visit began, staff changed it
   or the old time has begun (`visit_started`, `changed_by_shop`, `expired`);
-  that answer carries `holds` (where the visit is) so the cloud can show the
-  client that time. A visit sharing its time with another shows the
+  that answer carries `holds` (where the visit is; `ends_at` is the end
+  without the cleanup time) so the cloud can show the client that time. A visit sharing its time with another shows the
   override's reason in the calendar panel ("Two visits at this time: …"). The cloud gives the
   client's link only to a till that reports 0.7.0 or later. The Settings page has the cut-off (until when a person who booked
   may do so); it is in the feed (`policy.self_cutoff_min`) only once a

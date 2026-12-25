@@ -103,3 +103,45 @@ Taken over from the first author. Red first.
   fails with its mutant applied (checked).
 - Tests: `src/adapter`, `src/calendar`, `src/online`, `src/store`, `locales` ok; vet clean; golangci-lint findings are
   all in lines this round did not touch. Not run: a real till.
+
+## Review round 5 (2026-12-25)
+
+Taken over from the round 4 author, whose test list left out `src/app`: its guard test was red. Red first.
+
+- **H1.** The day, week and month views read why two visits share a time for every two visits at the same time, also of
+  different staff, with several host calls each. Now `store.OverlapReasons` looks only at live visits that share staff or
+  a room at one time (`engine.Overlap`) and reads all their override events in one host call (`SQLListOverridesFor`);
+  no double booking, no call. The booking panel uses the same code. The limit of 40 in the guard test is unchanged.
+
+  Host calls of one calendar view (3 staff):
+
+  | View | Before, 2 a day | Before, 30 a day | Now, 2 a day | Now, 30 a day | Now, 30 a day plus 1 or 20 double bookings a day |
+  |---|---|---|---|---|---|
+  | Day | 42 | 296 | 26 | 26 | 27 |
+  | Week | 138 | 1916 | 26 | 26 | 27 |
+  | Month | 137 | 1915 | 25 | 25 | 26 |
+
+  What is shown stays: `TestOverlapReasonsAreOneHostCall` (memdb and real SQLite) checks the reason on both visits, for
+  shared staff and for a shared room, the latest override only, none for a visit that only meets the other's cleanup
+  time, none after the put-back, and that the panel says the same as the day view. On the round 4 code its reasons
+  passed and only its call counts failed. One difference, by reading: a visit over midnight whose double booking lies
+  wholly outside the shown range used to get the reason only if some unrelated visit in the range was at the same time;
+  now the shown range alone decides. The panel still shows it.
+  Red: `day view: 42 host calls with 2 bookings a day, 296 with 30: want the same number, at most 40` (week 138 and 1916,
+  month 137 and 1915); `two staff at one time: 21 host calls, want 5 as for one visit`; `three pairs: 51 host calls,
+  want 6`; `day view: 296 host calls with no double booking, 304 with 1 a day, 437 with 20`.
+- **H2 (plugin side).** Decided: `holds.ends_at` is the end of the visit WITHOUT the cleanup time, as sent before. No
+  change of behaviour: a comment on `online.Holds` and `TestHoldsEndsAtLeavesOutTheCleanupTime` (25 minutes plus 5 of
+  cleanup at 15:00 ends at 15:25). It passed at once; with the buffer added to the answer it fails with `15:30`
+  (checked). The cloud must compare without its buffer; that is changed in ut-cloud.
+- **Low, reported, contract unchanged.** A declined `booking.move_undone` for a visit that holds no time has no `holds`:
+  completed `visit_started`; cancelled (by shop or client) and no-show `changed_by_shop`; not on the till
+  `unknown_booking`. A visit that began and is not finished is `visit_started` with `holds`, so `visit_started` without
+  `holds` means completed. Pinned by `TestAnUndoOfAVisitThatHoldsNoTime`.
+
+Tests: `scripts/verify.sh` OK with REQUIRE_SQLITE=1 (every package, `src/app` included, with -race; vet for host and
+wasip1; wasm build, validate, secret scan, package). It is the only script step of the `verify` CI job. golangci-lint:
+0 new findings; 25 older ones. `scripts/realhost.sh` on the till at `debug/online-booking` (`68684e816`): `TestAppointmentsRealHost_7208`,
+`TestAppointmentsRealHost_Online_8637` and `TestApptEvidence_CreateMoveCancelOverlap_7114` PASS; none of them opens a view
+with an override, so the new statement itself ran on SQLite through the sqlite3 command only. Not run: the other
+real-host tests, a real till, the host deadline on till hardware. Independent review of round 5: pending.

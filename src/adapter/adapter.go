@@ -163,16 +163,16 @@ func (s *Store) Bookings(from, to time.Time) ([]calendar.Booking, error) {
 	for i, b := range rows {
 		out[i] = toCalendar(b)
 		out[i].Online = online[b.ID]
-		// Why two visits share a time, for the day view (review round 4 of
-		// ut-docs#8351, B4-L2); read only for a visit that meets another.
-		for j, o := range rows {
-			if j != i && b.State.Holds() && o.State.Holds() && b.Start.Before(o.End) && o.Start.Before(b.End) {
-				if out[i].Overlap, err = s.Repo.OverlapReason(s.ctx(), b.ID); err != nil {
-					return nil, err
-				}
-				break
-			}
-		}
+	}
+	// Why two visits share a time, for the day view (review round 4 of
+	// ut-docs#8351, B4-L2): one host call for the whole view, and none when
+	// no two visits share staff or a room (round 5, H1).
+	reasons, err := s.Repo.OverlapReasons(s.ctx(), rows)
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		out[i].Overlap = reasons[out[i].ID]
 	}
 	return out, s.withCustomers(out)
 }

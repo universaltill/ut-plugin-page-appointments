@@ -81,7 +81,11 @@ type Reply struct {
 	Holds *Holds `json:"holds,omitempty"`
 }
 
-// Holds is a visit's time and staff on this till.
+// Holds is a visit's time and staff on this till. EndsAt is the end of the
+// visit WITHOUT the cleanup time after it (decided 2026-12-25, review round 5
+// of ut-docs#8351, H2): a 25 minute service with 5 minutes of cleanup at 15:00
+// ends at 15:25, although the till keeps the staff until 15:30. The cloud
+// must compare it with the service length without its cleanup time.
 type Holds struct {
 	StartsAt   string `json:"starts_at"`
 	EndsAt     string `json:"ends_at"`
