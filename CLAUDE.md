@@ -156,10 +156,11 @@ writer). Manifest contract: ut-docs `reference/plugin-manifest.md`.
   with no appointment. `<id>.online.page` stores the page link (https
   only). Lead time and horizon are on the Settings page; auto-confirm, "new
   persons online" and a type's "Bookable online" are still stored but not
-  shown or read. `min_pos_version` is 0.45.1, the first till release that can
+  shown or read. `min_pos_version` is 0.46.0, the first till release that can
   upload the feed, delete it at switch-off and deliver the event; `validate.sh` checks
-  it and the exact `cloud_records` block, and core does not enforce it at
-  install today. A wider `cloud_records` declaration (a new item, a new
+  it and the exact `cloud_records` block. Tills from v0.45.1 refuse to install
+  a version that asks for a newer till; v0.44.6 and v0.45.0 do not look at it.
+  Publish only after till v0.46.0 is out. A wider `cloud_records` declaration (a new item, a new
   `personal` value) needs its own review record first (ADR-0270 section 3).
 - `src/main.go` — WASI command (`//go:build wasip1`); only plugs the real host
   functions into `app`. Imports `time/tzdata` (a wasip1 guest has no zoneinfo).

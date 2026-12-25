@@ -113,7 +113,7 @@ published until ADR-0221 is accepted and the owner enables publishing.
   as a booking does. Migration 0006 refuses the place-only service shape in
   the database too (rows stored before it are left as they are and flagged).
 - Online booking (0.6.0, ut-docs#8637, ADR-0267, ADR-0270; main till only,
-  needs a till after v0.44.6). Off by default: a manager turns on "Take
+  needs till v0.46.0 or later). Off by default: a manager turns on "Take
   bookings online" in this plugin's settings on the till (the manifest
   setting `online_booking_enabled`; core's upload gate reads the same
   switch, with the plan). While it is on, the plugin hands core one

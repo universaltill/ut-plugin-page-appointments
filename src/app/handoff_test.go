@@ -289,9 +289,11 @@ func TestSaleCompleted_CashierIsTheActor(t *testing.T) {
 // plugin uses. Review 2026-12-20 S14 put it at v0.43.0 (time_grid,
 // month_grid, resize_action, customers_names). Online booking (0.6.0,
 // ut-docs#8637) also needs core to upload the queued snapshot and to dispatch
-// the plugin event directive: v0.44.6 has neither, so the floor is the
-// first version after it. Core compares the parts numerically
-// (internal/plugins/update_checker.go compareVersions).
+// the plugin event directive: v0.45.1 has neither (universal-till#3120 was
+// merged after it), so a shop there would install the plugin and get no
+// online booking. v0.46.0 is the first release with both. Tills from v0.45.1
+// refuse a version that asks for a newer till
+// (internal/plugins/min_till_version.go); older ones do not look.
 func TestManifestMinPOSVersion(t *testing.T) {
 	b, err := os.ReadFile("../../manifest.json")
 	if err != nil {
@@ -303,8 +305,8 @@ func TestManifestMinPOSVersion(t *testing.T) {
 	if err := json.Unmarshal(b, &m); err != nil {
 		t.Fatal(err)
 	}
-	if m.MinPOS != "0.45.1" {
-		t.Fatalf("min_pos_version %q, want 0.45.1 (the till release that carries the snapshot upload, its delete and the plugin event directive)", m.MinPOS)
+	if m.MinPOS != "0.46.0" {
+		t.Fatalf("min_pos_version %q, want 0.46.0 (the first till release that carries the snapshot upload, its delete and the plugin event directive)", m.MinPOS)
 	}
 }
 
