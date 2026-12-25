@@ -5,10 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"time"
 
 	"github.com/universaltill/ut-plugin-page-appointments/src/engine"
+	"github.com/universaltill/ut-plugin-page-appointments/src/lazyre"
 	"github.com/universaltill/ut-plugin-page-appointments/src/store"
 )
 
@@ -31,7 +31,7 @@ const (
 // ClientActor is the actor recorded on a change the client made online.
 const ClientActor = "online-client"
 
-var changeIDRe = regexp.MustCompile(`^[0-9a-f]{32}$`)
+var changeIDRe = lazyre.New(`^[0-9a-f]{32}$`)
 
 // Change is the payload of booking.cancelled and booking.move (version 1).
 // A cancel carries no more than the ids and the time the cloud knew.
@@ -54,9 +54,9 @@ func parseChange(raw []byte) (Change, error) {
 	switch {
 	case ev.V != 1:
 		return Change{}, fmt.Errorf("%w: version", ErrBadEvent)
-	case !changeIDRe.MatchString(ev.ChangeID):
+	case !changeIDRe.Get().MatchString(ev.ChangeID):
 		return Change{}, fmt.Errorf("%w: change_id", ErrBadEvent)
-	case !bookingIDRe.MatchString(ev.BookingID) || ev.BookingID == ev.ChangeID:
+	case !bookingIDRe.Get().MatchString(ev.BookingID) || ev.BookingID == ev.ChangeID:
 		return Change{}, fmt.Errorf("%w: booking_id", ErrBadEvent)
 	}
 	return ev, nil
@@ -142,7 +142,7 @@ func (h Handler) Move(ctx context.Context, raw []byte) (json.RawMessage, error) 
 		}
 	}
 	from, start, end, expires := ts[0].UTC(), ts[1].UTC().Truncate(time.Minute), ts[2].UTC().Truncate(time.Minute), ts[3]
-	if !refRe.MatchString(ev.ResourceID) || !end.After(start) {
+	if !refRe.Get().MatchString(ev.ResourceID) || !end.After(start) {
 		return nil, fmt.Errorf("%w: slot", ErrBadEvent)
 	}
 	return h.answerOnce(ctx, ev.ChangeID, func() (Reply, error) {
@@ -218,9 +218,9 @@ func (h Handler) MoveUndone(ctx context.Context, raw []byte) (json.RawMessage, e
 	switch {
 	case ev.V != 1:
 		return nil, fmt.Errorf("%w: version", ErrBadEvent)
-	case !changeIDRe.MatchString(ev.UndoID) || !changeIDRe.MatchString(ev.ChangeID) || ev.UndoID == ev.ChangeID:
+	case !changeIDRe.Get().MatchString(ev.UndoID) || !changeIDRe.Get().MatchString(ev.ChangeID) || ev.UndoID == ev.ChangeID:
 		return nil, fmt.Errorf("%w: undo_id", ErrBadEvent)
-	case !bookingIDRe.MatchString(ev.BookingID) || !refRe.MatchString(ev.ResourceID):
+	case !bookingIDRe.Get().MatchString(ev.BookingID) || !refRe.Get().MatchString(ev.ResourceID):
 		return nil, fmt.Errorf("%w: booking_id", ErrBadEvent)
 	}
 	var ts [2]time.Time

@@ -2,7 +2,6 @@ package calendar
 
 import (
 	"fmt"
-	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -10,6 +9,7 @@ import (
 	"github.com/universaltill/ut-plugin-page-appointments/src/board"
 	"github.com/universaltill/ut-plugin-page-appointments/src/engine"
 	"github.com/universaltill/ut-plugin-page-appointments/src/labels"
+	"github.com/universaltill/ut-plugin-page-appointments/src/lazyre"
 )
 
 // env is everything one ask needs, loaded once.
@@ -219,12 +219,12 @@ func (e *env) serviceNames(b Booking) string {
 
 // idRE is the shape of an id that can travel inside an action name: a UUID or
 // any lower-case alphanumeric id with dashes.
-var idRE = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
+var idRE = lazyre.New(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 
 // token turns an appointment id into the tail of an action name. It returns
 // "" for an id that cannot be carried (never the case for a UUID).
 func token(id string) string {
-	if !idRE.MatchString(id) || len(id) > 40 {
+	if !idRE.Get().MatchString(id) || len(id) > 40 {
 		return ""
 	}
 	return strings.ReplaceAll(id, "-", "_")

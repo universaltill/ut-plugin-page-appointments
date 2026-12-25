@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
+	"unicode/utf8"
 )
 
 // Append appends v as JSON, byte for byte as json.Marshal writes it. It walks
@@ -91,10 +92,20 @@ func appendSlice(b []byte, null bool, n int, at func(int) any) ([]byte, error) {
 }
 
 func appendString(b []byte, s string) ([]byte, error) {
+	plain := true
 	for i := 0; i < len(s); i++ {
-		if c := s[i]; c < 0x20 || c > 0x7e || c == '"' || c == '\\' || c == '<' || c == '>' || c == '&' {
+		c := s[i]
+		// 0xe2 begins the line separators encoding/json escapes (and others)
+		if c == 0xe2 && i+2 < len(s) && s[i+1] == 0x80 && s[i+2]&^1 == 0xa8 {
 			return appendStd(b, s)
 		}
+		plain = plain && c < utf8.RuneSelf
+		if c < 0x20 || c == 0x7f || c == '"' || c == '\\' || c == '<' || c == '>' || c == '&' {
+			return appendStd(b, s)
+		}
+	}
+	if !plain && !utf8.ValidString(s) {
+		return appendStd(b, s)
 	}
 	return append(append(append(b, '"'), s...), '"'), nil
 }

@@ -19,7 +19,7 @@ func (t tr) s(key string, args ...any) string {
 	}
 	// A translator's bad verb must not print %!s(MISSING): use the English
 	// text when the verbs differ from English.
-	if en := locales.Lookup("en", key); !locales.SameVerbs(en, v) {
+	if en := locales.Lookup("en", key); en != v && !locales.SameVerbs(en, v) {
 		v = en
 	}
 	return fmt.Sprintf(v, args...)

@@ -154,8 +154,12 @@ func TestAppointmentsRealHost_Overlap_8351(t *testing.T) {
 			var last time.Duration
 			var began time.Time
 			var doc string
-			for i := 0; i < 5; i++ {
-				start := time.Now()
+			openings, spent := 5, time.Duration(0)
+			if os.Getenv("APPT_SLOW_READY") != "" {
+				openings = 15 // the slowed run's times scatter
+			}
+			for i := 0; i < openings; i++ {
+				start, before := time.Now(), cpuSpent()
 				began = start
 				doc = send("ui.view.ask", map[string]any{"view": "appointments.day", "locale": "en",
 					"params": map[string]string{"view": mode, "date": h.date, "staff": "all"}})
@@ -163,6 +167,7 @@ func TestAppointmentsRealHost_Overlap_8351(t *testing.T) {
 				if n := len(calls.each); n > 0 {
 					calls.each[n-1].own = time.Since(calls.each[n-1].done)
 				}
+				spent += cpuSpent() - before
 				took = append(took, last)
 			}
 			sort.Slice(took, func(i, j int) bool { return took[i] < took[j] })
@@ -178,7 +183,10 @@ func TestAppointmentsRealHost_Overlap_8351(t *testing.T) {
 				}
 			}
 			t.Logf("MEASURED %s, %s view: %d host calls, %d of them database (%d asked again for a longer answer); overrides read %d time(s); median %s, slowest %s",
-				what, mode, calls.total, calls.db, calls.retries, len(calls.overrides), took[2].Round(time.Millisecond), took[4].Round(time.Millisecond))
+				what, mode, calls.total, calls.db, calls.retries, len(calls.overrides), took[len(took)/2].Round(time.Millisecond), took[len(took)-1].Round(time.Millisecond))
+			if spent > 0 {
+				t.Logf("MEASURED %s, %s view: %s of CPU time per opening", what, mode, (spent / time.Duration(openings)).Round(time.Millisecond))
+			}
 			if calls.db == 0 || calls.total > limit {
 				t.Errorf("%s, %s view: %d host calls, want 1 to %d", what, mode, calls.total, limit)
 			}
@@ -337,4 +345,13 @@ func apptBusyShop(h *apptEv) {
 	if err := tx.Commit(); err != nil {
 		h.t.Fatal(err)
 	}
+}
+
+// cpuSpent is the CPU time this container has used (0 outside one), which a
+// busy machine around it does not change as it changes the clock.
+func cpuSpent() time.Duration {
+	b, _ := os.ReadFile("/sys/fs/cgroup/cpu.stat")
+	var us int64
+	_, _ = fmt.Sscanf(string(b), "usage_usec %d", &us)
+	return time.Duration(us) * time.Microsecond
 }

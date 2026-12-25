@@ -151,7 +151,7 @@ func (h *Handler) servicesDoc(ctx context.Context, locale, sku string) (Document
 			}
 			rows[i] = []any{h.serviceName(s.SKU), serviceMinutes(s), buf, wait, who, needsText(locale, pack, s),
 				cell(locale, yesNo(s.Active, "appointments.admin.resources.status.active", "appointments.admin.resources.status.inactive")), price}
-			if skuPattern.MatchString(s.SKU) && len(s.SKU) < 64 {
+			if skuPattern.Get().MatchString(s.SKU) && len(s.SKU) < 64 {
 				keys[i] = rowKey("s" + s.SKU)
 			}
 		}

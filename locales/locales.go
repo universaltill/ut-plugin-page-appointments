@@ -7,10 +7,10 @@ package locales
 import (
 	"embed"
 	"encoding/json"
-	"regexp"
 	"strings"
 
 	"github.com/universaltill/ut-plugin-page-appointments/src/flat"
+	"github.com/universaltill/ut-plugin-page-appointments/src/lazyre"
 )
 
 // EN is locales/en.json, the English source. Other locales come from Weblate
@@ -93,7 +93,7 @@ func Lookup(locale, key string) string {
 	return key
 }
 
-var verbRE = regexp.MustCompile(`%[-+# 0-9.]*[a-zA-Z%]`)
+var verbRE = lazyre.New(`%[-+# 0-9.]*[a-zA-Z%]`)
 
 // SameVerbs reports whether two format strings have the same % verbs in the
 // same order (an escaped %% is ignored). A lone % or a %!x( marker is not a
@@ -113,7 +113,7 @@ func SameVerbs(english, translated string) bool {
 
 func verbs(s string) []string {
 	var out []string
-	for _, v := range verbRE.FindAllString(s, -1) {
+	for _, v := range verbRE.Get().FindAllString(s, -1) {
 		if v != "%%" {
 			out = append(out, v[len(v)-1:])
 		}

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,6 +17,7 @@ import (
 	"github.com/universaltill/ut-plugin-page-appointments/src/engine"
 	"github.com/universaltill/ut-plugin-page-appointments/src/feed"
 	"github.com/universaltill/ut-plugin-page-appointments/src/labels"
+	"github.com/universaltill/ut-plugin-page-appointments/src/lazyre"
 	"github.com/universaltill/ut-plugin-page-appointments/src/online"
 	"github.com/universaltill/ut-plugin-page-appointments/src/store"
 )
@@ -400,7 +400,7 @@ func onBooking(ctx context.Context, d Deps, repo *store.Repository, ids engine.I
 	return reply, nil
 }
 
-var pageKeyRe = regexp.MustCompile(`^[0-9a-f]{32}$`)
+var pageKeyRe = lazyre.New(`^[0-9a-f]{32}$`)
 
 // pageURL keeps a link only when it is a plain https address: the Settings
 // page shows it as text for the owner to copy, and nothing else may get
@@ -433,7 +433,7 @@ func onOnlinePage(ctx context.Context, d Deps, repo *store.Repository, ev plugin
 		URL       string   `json:"url"`
 		Accepts   []string `json:"accepts"`
 	}
-	if err := json.Unmarshal(ev.Payload, &p); err != nil || p.V != 1 || !pageKeyRe.MatchString(p.PublicKey) {
+	if err := json.Unmarshal(ev.Payload, &p); err != nil || p.V != 1 || !pageKeyRe.Get().MatchString(p.PublicKey) {
 		return nil, fmt.Errorf("appointments: bad online page event")
 	}
 	var takes []string

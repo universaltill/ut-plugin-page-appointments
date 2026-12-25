@@ -4,13 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/universaltill/ut-plugin-page-appointments/src/engine"
+	"github.com/universaltill/ut-plugin-page-appointments/src/lazyre"
 	"github.com/universaltill/ut-plugin-page-appointments/src/money"
 	"github.com/universaltill/ut-plugin-page-appointments/src/store"
 )
@@ -170,7 +170,7 @@ func (h *Handler) HandleAction(ctx context.Context, req ActionRequest) (Response
 		err = h.saveService(ctx, f)
 	case ActEditService:
 		resource = strings.TrimPrefix(req.Row, "s")
-		if !strings.HasPrefix(req.Row, "s") || !skuPattern.MatchString(resource) {
+		if !strings.HasPrefix(req.Row, "s") || !skuPattern.Get().MatchString(resource) {
 			resource, err = "", store.ErrInvalidInput
 		} else {
 			doc, berr := h.build(ctx, req.View, req.Locale, resource, nil)
@@ -275,11 +275,11 @@ func (f formValues) intv(k string) (int, error) {
 	return int(v), nil
 }
 
-var hhmm = regexp.MustCompile(`^([0-9]{1,2}):([0-9]{2})$`)
+var hhmm = lazyre.New(`^([0-9]{1,2}):([0-9]{2})$`)
 
 // parseClock reads "HH:MM" (24:00 allowed as the end of day) as minutes.
 func parseClock(s string) (int, error) {
-	m := hhmm.FindStringSubmatch(strings.TrimSpace(s))
+	m := hhmm.Get().FindStringSubmatch(strings.TrimSpace(s))
 	if m == nil {
 		return 0, store.ErrInvalidInput
 	}
@@ -301,7 +301,7 @@ func parseLocal(loc *time.Location, s string) (time.Time, error) {
 	return t.UTC(), nil
 }
 
-var skuPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+var skuPattern = lazyre.New(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 
 // ---- actions ----------------------------------------------------------------
 
@@ -341,7 +341,7 @@ func (h *Handler) saveResource(ctx context.Context, f formValues) (string, error
 
 func (h *Handler) saveService(ctx context.Context, f formValues) error {
 	sku := f.str("sku")
-	if !skuPattern.MatchString(sku) {
+	if !skuPattern.Get().MatchString(sku) {
 		return store.ErrInvalidInput
 	}
 	dur, err := f.intv("duration_min")
@@ -508,7 +508,7 @@ func (h *Handler) saveSettings(ctx context.Context, f formValues) error {
 
 // ---- per-resource toggle names ------------------------------------------------
 
-var unsafeName = regexp.MustCompile(`[^a-z0-9_]`)
+var unsafeName = lazyre.New(`[^a-z0-9_]`)
 
 type toggle struct{ id, field, label string }
 
@@ -519,7 +519,7 @@ func resourceToggles(rs []store.ResourceRecord) []toggle {
 	seen := map[string]bool{}
 	out := make([]toggle, 0, len(rs))
 	for i, r := range rs {
-		n := "res_" + unsafeName.ReplaceAllString(strings.ToLower(r.ID), "_")
+		n := "res_" + unsafeName.Get().ReplaceAllString(strings.ToLower(r.ID), "_")
 		if len(n) > 56 {
 			n = n[:56]
 		}

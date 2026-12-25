@@ -67,6 +67,9 @@ func (r *reader) str() (string, bool) {
 				return "", false
 			}
 			if escaped {
+				if u, ok := unescape(t); ok {
+					return u, true
+				}
 				var out string
 				if json.Unmarshal([]byte(r.s[start-1:r.i]), &out) != nil {
 					return "", false
@@ -82,6 +85,29 @@ func (r *reader) str() (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// unescape resolves the escapes of one character; false leaves \u and
+// anything wrong to encoding/json.
+func unescape(t string) (string, bool) {
+	var out strings.Builder
+	for {
+		i := strings.IndexByte(t, '\\')
+		if i < 0 {
+			out.WriteString(t)
+			return out.String(), true
+		}
+		if i+1 >= len(t) {
+			return "", false
+		}
+		at := strings.IndexByte(`"\/bfnrt`, t[i+1])
+		if at < 0 {
+			return "", false
+		}
+		out.WriteString(t[:i])
+		out.WriteByte("\"\\/\b\f\n\r\t"[at])
+		t = t[i+2:]
+	}
 }
 
 func (r *reader) value() (Value, bool) {
