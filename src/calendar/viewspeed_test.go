@@ -54,3 +54,37 @@ func TestWallClock_IsTheZonesTime(t *testing.T) {
 		}
 	}
 }
+
+// The offset a wallClock keeps ends with the second of the clock change, in
+// both directions: a week view reads visits on both sides with one of them.
+func TestWallClock_ChangesWithTheClock(t *testing.T) {
+	changes := 0
+	for _, name := range []string{"Europe/London", "America/New_York", "Australia/Lord_Howe", "Africa/Casablanca"} {
+		loc, err := time.LoadLocation(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		at := time.Date(2026, 1, 1, 0, 0, 0, 0, loc)
+		for {
+			_, change := at.ZoneBounds()
+			if change.IsZero() || change.Year() > 2026 {
+				break
+			}
+			at = change
+			changes++
+			for _, first := range []time.Duration{-2 * time.Hour, 2 * time.Hour} {
+				for _, d := range []time.Duration{-time.Hour, -time.Minute, -time.Second, 0, time.Minute, 59 * time.Minute, time.Hour} {
+					var w wallClock
+					w.minute(change.Add(first), loc) // the offset of one side is kept
+					h, m, _ := change.Add(d).In(loc).Clock()
+					if got := w.minute(change.Add(d), loc); got != h*60+m {
+						t.Errorf("%s, %v from the change after a look at %v: %02d:%02d, want %02d:%02d", name, d, first, got/60, got%60, h, m)
+					}
+				}
+			}
+		}
+	}
+	if changes < 8 {
+		t.Fatalf("%d clock changes, want 8 or more", changes)
+	}
+}

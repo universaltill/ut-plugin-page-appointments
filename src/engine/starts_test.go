@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"math/rand"
+	"slices"
 	"testing"
 	"time"
 	_ "time/tzdata"
@@ -41,8 +42,8 @@ func TestStartSearch_IsVisitAvailability(t *testing.T) {
 		}
 		var as []Appointment
 		for i := 0; i < r.Intn(12); i++ {
-			m := r.Intn(280) * 5
-			a := Appointment{ID: fmt.Sprintf("a%d", i), ResourceID: rs[r.Intn(len(rs))].ID, Start: at(m), End: at(m + pick(15, 40, 90)), BufferMin: pick(0, 10),
+			m := r.Intn(1400) // any minute: an overlap can be one minute long
+			a := Appointment{ID: fmt.Sprintf("a%d", i), ResourceID: rs[r.Intn(len(rs))].ID, Start: at(m), End: at(m + pick(15, 40, 90, 17, 41)), BufferMin: pick(0, 10),
 				State: []State{Booked, Confirmed, CheckedIn, InService, Completed, CancelledByShop, NoShow}[r.Intn(7)]}
 			if r.Intn(3) == 0 {
 				a.Holds = PlanHolds(a.Start, []Segment{{SegmentActive, 20}, {SegmentProcessing, 30}, {SegmentActive, 10}}, []Resource{rs[0], rs[3]})
@@ -97,5 +98,52 @@ func TestStartSearch_IsVisitAvailability(t *testing.T) {
 	t.Logf("%d starts, %d refusals", found, refused)
 	if found < 50000 || refused < 1000 {
 		t.Fatal("the random days prove too little")
+	}
+}
+
+// A visit that overlaps a booking by a single minute is a double booking.
+// Bookings here start and end one minute off the grid of possible starts.
+func TestStartSearch_OneMinuteOfOverlapIsTooMuch(t *testing.T) {
+	day := Date{2026, 1, 14}
+	person := res("c1", 9*60, 12*60)
+	person.Kind = ResourcePractitioner
+	starts := func(resources []Resource, as []Appointment, rq Request) []string {
+		t.Helper()
+		p := DefaultPolicy()
+		p.SlotStepMin = 15
+		got := map[int64]bool{}
+		search := NewStartSearch(london(t), day, LayVisits(as), jan14(t, 0, 0), jan14(t, 24, 0), p, jan14(t, 0, 0))
+		if err := search.Add(got, "c1", resources, NewStartRequest(rq)); err != nil {
+			t.Fatal(err)
+		}
+		out := []string{}
+		for at := range got {
+			out = append(out, time.Unix(at, 0).UTC().Format("15:04"))
+		}
+		slices.Sort(out)
+		return out
+	}
+	withRoom := req(30, 0)
+	withRoom.Services[0].Requires = []Requirement{{Kind: ResourcePractitioner}, {Kind: ResourceRoom}}
+	room := Resource{ID: "room", Kind: ResourceRoom, Active: true, WorkingHours: hours(9*60, 12*60)}
+	for _, c := range []struct {
+		name     string
+		who      string
+		from     int // minutes after 09:00
+		dur, buf int
+		rq       Request
+		want     []string
+	}{
+		{"exactly on the grid", "c1", 60, 30, 0, req(30, 0), []string{"09:00", "09:15", "09:30", "10:30", "10:45", "11:00", "11:15", "11:30"}},
+		{"starts a minute early", "c1", 59, 31, 0, req(30, 0), []string{"09:00", "09:15", "10:30", "10:45", "11:00", "11:15", "11:30"}},
+		{"ends a minute late", "c1", 60, 31, 0, req(30, 0), []string{"09:00", "09:15", "09:30", "10:45", "11:00", "11:15", "11:30"}},
+		{"its buffer ends a minute late", "c1", 60, 25, 6, req(30, 0), []string{"09:00", "09:15", "09:30", "10:45", "11:00", "11:15", "11:30"}},
+		{"the new visit's buffer is a minute too long", "c1", 60, 30, 0, req(25, 6), []string{"09:00", "09:15", "10:30", "10:45", "11:00", "11:15", "11:30"}},
+		{"the room is taken a minute early and late", "room", 59, 32, 0, withRoom, []string{"09:00", "09:15", "10:45", "11:00", "11:15", "11:30"}},
+	} {
+		as := []Appointment{appt("a", c.who, Booked, jan14(t, 9, c.from), c.dur, c.buf)}
+		if got := starts([]Resource{person, room}, as, c.rq); !slices.Equal(got, c.want) {
+			t.Errorf("%s:\n got %v\nwant %v", c.name, got, c.want)
+		}
 	}
 }

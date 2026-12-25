@@ -15,7 +15,10 @@ func (own) MarshalJSON() ([]byte, error) { return []byte(`"own"`), nil }
 
 func TestAppend_AsEncodingJSON(t *testing.T) {
 	for _, v := range []any{
-		nil, "", "plain", "a \"b\" \\ <i>&</i> \n \x7f Zoë 田中 \u2028", "\xff", "\u2029x", "a\u2027 \u202a – ·", "\xe2\x80", "é\xe2\x80", true, false, 0, -12, int64(math.MinInt64), 1.5, 1e21, uint8(3),
+		nil, "", "plain", "a \"b\" \\ <i>&</i> \n \x7f Zoë 田中 \u2028", "\xff", "\u2029x",
+		// each character that is escaped, as the only one in its text
+		"<", "a < b", ">", "&", "\"", "\\", "\n", "\x00", "\x1f", "\x7f", "\u2028",
+		"a\u2027 \u202a – ·", "\xe2\x80", "é\xe2\x80", true, false, 0, -12, int64(math.MinInt64), 1.5, 1e21, uint8(3),
 		map[string]any(nil), map[string]any{}, []any(nil), []any{}, []part(nil), []part{}, part(nil),
 		part{"z": 1, "a": part{"literal": "x"}, "<k>": nil, "é": []part{{"b": true}, nil}, "m": []map[string]any{{"q": 1}}},
 		map[string]string{"b": "1", "a": "2"}, map[int]int{2: 1}, []string{"a", "<"}, []int{1, 2}, [][]part{{{"a": 1}}},

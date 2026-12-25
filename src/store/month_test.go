@@ -118,3 +118,32 @@ func TestMonth_IsWhatCountingEveryVisitGives(t *testing.T) {
 		}
 	})
 }
+
+// The month names three visits of a day. When the third place falls on two
+// visits with the same start, the lower id has it, whichever was booked first:
+// the same one every time the month is drawn.
+func TestMonthFirst_SameStartOnTheThirdPlace(t *testing.T) {
+	forEachBackend(t, func(t *testing.T, e *env) {
+		day := time.Date(2026, 1, 14, 0, 0, 0, 0, time.UTC)
+		for _, v := range []struct {
+			id   string
+			hour int
+		}{{"z", 11}, {"m", 11}, {"a", 11}, {"y", 10}, {"x", 9}} {
+			start := day.Add(time.Duration(v.hour) * time.Hour)
+			if _, err := e.db.Exec(ctx, store.SQLInsertAppointment, v.id, "main", "own", "p1", start.Unix(), start.Add(30*time.Minute).Unix(), 0, 0, string(engine.Booked), "N", "GBP", "", 0, "", 1, ""); err != nil {
+				t.Fatal(err)
+			}
+		}
+		bs, err := e.repo.MonthFirst(ctx, []time.Time{day, day.Add(24 * time.Hour)}, []string{"p1"}, 3)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := []string{}
+		for _, b := range bs {
+			got = append(got, b.ID)
+		}
+		if want := []string{"x", "y", "a"}; !slices.Equal(got, want) {
+			t.Errorf("named %v, want %v", got, want)
+		}
+	})
+}
