@@ -142,6 +142,22 @@ Taken over from the round 4 author, whose test list left out `src/app`: its guar
 Tests: `scripts/verify.sh` OK with REQUIRE_SQLITE=1 (every package, `src/app` included, with -race; vet for host and
 wasip1; wasm build, validate, secret scan, package). It is the only script step of the `verify` CI job. golangci-lint:
 0 new findings; 25 older ones. `scripts/realhost.sh` on the till at `debug/online-booking` (`68684e816`): `TestAppointmentsRealHost_7208`,
-`TestAppointmentsRealHost_Online_8637` and `TestApptEvidence_CreateMoveCancelOverlap_7114` PASS; none of them opens a view
-with an override, so the new statement itself ran on SQLite through the sqlite3 command only. Not run: the other
+`TestAppointmentsRealHost_Online_8637` and `TestApptEvidence_CreateMoveCancelOverlap_7114` PASS.
+Not run: the other
 real-host tests, a real till, the host deadline on till hardware. Independent review of round 5: pending.
+
+**The views on the real till host** (`scripts/realhost/appointments_overlap_test.go.txt`,
+`TestAppointmentsRealHost_Overlap_8351`, same till commit): a double booking made by the plugin itself (a booking the
+cloud confirmed at a taken time), then a busy shop (3 people, 30 visits and one more double booking on every day). The
+host's statement guard and limits accept the new query; it runs once per view. The counts include every host function
+and 3 to 5 reads the SDK asks again because the answer was longer than its buffer. Five openings each, under the host's
+own 2 s deadline, on a Mac that other work was using:
+
+| View, busy shop | `f96563c` (no reason shown) | `600999c` (round 4) | Now |
+|---|---|---|---|
+| Day | 25 calls, median 92 ms, slowest 94 ms | 303 calls, 268 ms, 302 ms | 26 calls, 99 ms, 106 ms |
+| Week | 26 calls, 320 ms, 324 ms | 1978 calls, 1.53 s, 1.75 s | 27 calls, 327 ms, 361 ms |
+| Month | 26 calls, 679 ms, 691 ms | fails: `context deadline exceeded (after 1770 host calls)` | 27 calls, 760 ms, 1.05 s |
+
+Open, older than this PR's round 4: the month view of such a shop already needs about a third of the 2 s on a Mac, so
+slower till hardware may pass the deadline. Not measured there.
