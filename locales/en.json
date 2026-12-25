@@ -239,6 +239,7 @@
   "appt.cal.prev_day": "Previous day",
   "appt.cal.provider_ack": "I understand the provider may charge for this booking",
   "appt.cal.provider_charge": "The provider may charge for this booking.",
+  "appt.cal.two_visits": "Two visits at this time: %s",
   "appt.cal.provider_note": "Booked at the provider: time and service change there.",
   "appt.cal.q_add": "Add walk-in",
   "appt.cal.q_added": "%s added to the queue.",

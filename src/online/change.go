@@ -247,12 +247,34 @@ func (h Handler) MoveUndone(ctx context.Context, raw []byte) (json.RawMessage, e
 		case b.Start.Equal(back) && b.ResourceID == ev.ResourceID:
 			return Reply{Result: "accepted"}, nil // already where the cloud has it
 		case b.State == engine.CheckedIn || b.State == engine.InService || b.State == engine.Completed:
-			return declined(ReasonVisitStarted), nil
+			return declinedAt(ReasonVisitStarted, b), nil
 		case b.State != engine.Booked && b.State != engine.Confirmed, !b.Start.Equal(moved):
-			return declined(ReasonChangedByShop), nil
+			return declinedAt(ReasonChangedByShop, b), nil
+		case !back.After(h.Clock.Now()):
+			// The old time has begun: the visit stays where it is and the
+			// cloud tells the shop (review round 3, B3-L3).
+			return declinedAt(ReasonExpired, b), nil
 		}
-		return Reply{Result: "accepted"}, h.putBack(ctx, b, ev.UndoID, back, ev.ResourceID)
+		if err := h.putBack(ctx, b, ev.UndoID, back, ev.ResourceID); err != nil {
+			return Reply{}, err
+		}
+		// The client the cloud confirmed at the new time no longer shares it
+		// (review round 3, B3-M2).
+		return Reply{Result: "accepted"}, h.Repo.ClearOverlaps(ctx, b.ID, b.Start, b.End, ForcedActor, clearReason, h.Clock.Now().UTC(), h.IDs)
 	})
+}
+
+// clearReason is the reason of the event that clears an override: a fixed
+// text, never client detail.
+const clearReason = "No longer two visits at this time: the other visit went back to its time"
+
+// declinedAt is a declined undo answer that says where the visit is.
+func declinedAt(reason string, b store.Booking) Reply {
+	rep := declined(reason)
+	if b.State.Holds() {
+		rep.Holds = &Holds{StartsAt: b.Start.UTC().Format(time.RFC3339), EndsAt: b.End.UTC().Format(time.RFC3339), ResourceID: b.ResourceID}
+	}
+	return rep
 }
 
 // putBack supersedes visit b with the same visit at start on resource,

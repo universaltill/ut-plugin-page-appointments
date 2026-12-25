@@ -192,6 +192,9 @@ func (s *Store) Booking(id string) (calendar.Booking, bool, error) {
 	} else if found {
 		one[0].Online = o.ConfirmedBy
 	}
+	if one[0].Overlap, err = s.Repo.OverlapReason(s.ctx(), id); err != nil {
+		return calendar.Booking{}, false, err
+	}
 	return one[0], true, nil
 }
 

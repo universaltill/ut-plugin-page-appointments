@@ -76,3 +76,16 @@ all stay off for every shop until slice B is live. Switch-on check (ut-cloud ope
 - The version is raised in `manifest.json`, `app.Version` and the pinned tests; release notes for 0.7.0 must name the
   new hook.
 
+## Round 3 of the review (2026-12-25)
+
+- **B3-M2.** The calendar panel of a visit that shares its time with another shows "Two visits at this time:
+  <override reason>", on both visits (`store.OverlapReason`, filled by the one-booking read). After a put-back, the
+  visit the cloud confirmed at the new time gets an override event naming no visit, which clears its override
+  (`store.ClearOverlaps`; events are never rewritten, and the table's kind CHECK needs no new kind). Red first:
+  `r.repo.OverlapReason undefined`, `a.Overlap undefined`.
+- **B3-M1 (till side).** A declined `booking.move_undone` answer carries `holds` {starts_at, ends_at, resource_id}, where
+  this till has the visit, so the cloud corrects the client's page and tells the shop.
+- **B3-L2.** Test: a checked-in visit is not put back (`visit_started`, with `holds`).
+- **B3-L3.** No put-back once the old time has begun: `expired`, with `holds`; the visit stays. Red first: the answer
+  was `accepted`.
+

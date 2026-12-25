@@ -258,7 +258,8 @@ func TestMoveUndoneLeavesWhatStaffChanged(t *testing.T) {
 	head := r.day(t)[0].ID
 	_, err := r.repo.Reschedule(ctx, head, at(15, 0), "st1", "u1", nil)
 	must(t, err)
-	if got := r.undo(t, undoEv(uid, bid, at(11, 0), at(10, 0))); got != no+"changed_by_shop"+`"}` {
+	// The answer says where the visit is now (review round 3, B3-M1).
+	if got := r.undo(t, undoEv(uid, bid, at(11, 0), at(10, 0))); got != no+`changed_by_shop","holds":{"starts_at":"2026-01-15T15:00:00Z","ends_at":"2026-01-15T15:30:00Z","resource_id":"st1"}}` {
 		t.Fatal(got)
 	}
 	// Already where the cloud has it: nothing to do.

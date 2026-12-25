@@ -25,6 +25,10 @@ type Booking struct {
 	// (ut-docs#8637): "main_till" or "cloud"; "" for a booking made here.
 	// Only the one-booking read fills it (the panel says so).
 	Online string
+	// Overlap is why this visit shares its time with another one (the
+	// override's reason, ut-docs#8351 review round 3); "" = it does not.
+	// Only the one-booking read fills it.
+	Overlap string
 }
 
 // Staff is a bookable resource with its display name. A provider-mastered

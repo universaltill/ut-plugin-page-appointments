@@ -75,6 +75,17 @@ type Reply struct {
 	Result       string `json:"result"`
 	Reason       string `json:"reason,omitempty"`
 	DoubleBooked *bool  `json:"double_booked,omitempty"`
+	// Holds is where this till has the visit, in a declined
+	// booking.move_undone answer, so the cloud shows the client that time
+	// (review round 3, B3-M1); nil when the visit holds no time here.
+	Holds *Holds `json:"holds,omitempty"`
+}
+
+// Holds is a visit's time and staff on this till.
+type Holds struct {
+	StartsAt   string `json:"starts_at"`
+	EndsAt     string `json:"ends_at"`
+	ResourceID string `json:"resource_id"`
 }
 
 // Service is a service of the shop that can be sold now (in the catalogue

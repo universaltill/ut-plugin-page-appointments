@@ -208,7 +208,13 @@ published until ADR-0221 is accepted and the owner enables publishing.
   moved back to its old time when the cloud could not keep the move (the
   till's yes arrived after the move ran out and the new time had been
   confirmed to someone else); it is stored even beside another visit, with an
-  override event, as a booking the cloud confirmed is. The cloud gives the
+  override event, as a booking the cloud confirmed is; the visit the cloud
+  confirmed at the new time then gets an override event naming no visit (the
+  overlap ended). It is not put back once the visit began, staff changed it
+  or the old time has begun (`visit_started`, `changed_by_shop`, `expired`);
+  that answer carries `holds` (where the visit is) so the cloud can show the
+  client that time. A visit sharing its time with another shows the
+  override's reason in the calendar panel ("Two visits at this time: …"). The cloud gives the
   client's link only to a till that reports 0.7.0 or later. The Settings page has the cut-off (until when a person who booked
   may do so); it is in the feed (`policy.self_cutoff_min`) only once a
   manager changed it and the cloud said it takes the field. The clinic pack
