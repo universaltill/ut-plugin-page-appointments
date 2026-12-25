@@ -37,6 +37,20 @@ type apptCalls struct {
 	overrides          []int32 // db_query's answer to each read of the overrides
 	last               string
 	open               bool // the call running now reads the overrides
+	// where the time goes: each call's time in the host and answer size
+	began time.Time
+	host  time.Duration
+	each  []apptCall
+}
+
+type apptCall struct {
+	what string
+	took time.Duration
+	size int32
+	// own is what the plugin itself did after this call, until the next one
+	// (or the answer): reading the JSON, sorting, drawing.
+	own  time.Duration
+	done time.Time
 }
 
 func (c *apptCalls) NewFunctionListener(d api.FunctionDefinition) experimental.FunctionListener {
@@ -53,6 +67,11 @@ func (c *apptCalls) Before(_ context.Context, mod api.Module, d api.FunctionDefi
 	if len(d.ExportNames()) > 0 {
 		name = d.ExportNames()[0]
 	}
+	if n := len(c.each); n > 0 {
+		c.each[n-1].own = time.Since(c.each[n-1].done)
+	}
+	c.each = append(c.each, apptCall{what: name})
+	defer func() { c.began = time.Now() }()
 	if name != "db_query" && name != "db_exec" {
 		return
 	}
@@ -64,10 +83,18 @@ func (c *apptCalls) Before(_ context.Context, mod api.Module, d api.FunctionDefi
 		c.retries++ // the answer was longer than the guest's buffer
 	}
 	c.last = key
+	c.each[len(c.each)-1].what = name + " " + string(q)
 	c.open = strings.Contains(string(q), "kind = 'conflict_override'")
 }
 
 func (c *apptCalls) After(_ context.Context, _ api.Module, _ api.FunctionDefinition, r []uint64) {
+	took := time.Since(c.began)
+	c.host += took
+	e := &c.each[len(c.each)-1]
+	e.took, e.done = took, time.Now()
+	if len(r) > 0 {
+		e.size = int32(r[0])
+	}
 	if c.open {
 		c.overrides = append(c.overrides, int32(r[0]))
 		c.open = false
@@ -118,15 +145,27 @@ func TestAppointmentsRealHost_Overlap_8351(t *testing.T) {
 		out := map[string]int{}
 		for _, mode := range []string{"day", "week", "month"} {
 			var took []time.Duration
+			var last time.Duration
 			var doc string
 			for i := 0; i < 5; i++ {
 				start := time.Now()
 				doc = send("ui.view.ask", map[string]any{"view": "appointments.day", "locale": "en",
 					"params": map[string]string{"view": mode, "date": h.date, "staff": "all"}})
-				took = append(took, time.Since(start))
+				last = time.Since(start)
+				if n := len(calls.each); n > 0 {
+					calls.each[n-1].own = time.Since(calls.each[n-1].done)
+				}
+				took = append(took, last)
 			}
 			sort.Slice(took, func(i, j int) bool { return took[i] < took[j] })
 			once := calls.db - calls.retries
+			t.Logf("MEASURED %s, %s view, last opening: %s in all, %s in the host, %s in the plugin; answer %d bytes",
+				what, mode, last.Round(time.Millisecond), calls.host.Round(time.Millisecond), (last - calls.host).Round(time.Millisecond), len(doc))
+			for _, c := range calls.each {
+				if c.took+c.own >= 5*time.Millisecond || c.size > 64<<10 {
+					t.Logf("    host %6s, then plugin %6s, %7d bytes: %.170s", c.took.Round(100*time.Microsecond), c.own.Round(100*time.Microsecond), c.size, c.what)
+				}
+			}
 			t.Logf("MEASURED %s, %s view: %d host calls, %d of them database (%d asked again for a longer answer); overrides read %d time(s); median %s, slowest %s",
 				what, mode, calls.total, calls.db, calls.retries, len(calls.overrides), took[2].Round(time.Millisecond), took[4].Round(time.Millisecond))
 			if calls.db == 0 || calls.total > limit {
