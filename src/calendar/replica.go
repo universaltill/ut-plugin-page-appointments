@@ -9,6 +9,7 @@ import (
 	"github.com/universaltill/ut-plugin-page-appointments/src/engine"
 	"github.com/universaltill/ut-plugin-page-appointments/src/labels"
 	"github.com/universaltill/ut-plugin-page-appointments/src/snapshot"
+	"github.com/universaltill/ut-plugin-page-appointments/src/store"
 )
 
 // Replica snapshot freshness (design 7207 section 5).
@@ -46,7 +47,7 @@ func ReplicaDocument(p snapshot.Payload, found bool, a ReplicaAsk) *Document {
 		return doc
 	}
 	asOf, from, to, err := p.Times()
-	zone, zerr := time.LoadLocation(p.Zone)
+	zone, zerr := store.Zone(p.Zone)
 	if err != nil || zerr != nil {
 		doc.Components = append(doc.Components, emptyState(Key("appt.replica.none"), Key("appt.replica.none_body")))
 		return doc

@@ -18,7 +18,7 @@ var ctx = context.Background()
 
 func TestMigrations_LoadAndShape(t *testing.T) {
 	ms, err := store.Migrations()
-	if err != nil || len(ms) != 8 || ms[0].Name != "schema" || ms[1].Name != "appointments" || ms[2].Name != "queue_chain" || ms[3].Name != "queue_calls" || ms[4].Name != "engine_v2" || ms[5].Name != "service_needs_person" || ms[6].Name != "staff_links" || ms[7].Name != "customer_links" {
+	if err != nil || len(ms) != 9 || ms[8].Name != "online_bookings" || ms[0].Name != "schema" || ms[1].Name != "appointments" || ms[2].Name != "queue_chain" || ms[3].Name != "queue_calls" || ms[4].Name != "engine_v2" || ms[5].Name != "service_needs_person" || ms[6].Name != "staff_links" || ms[7].Name != "customer_links" {
 		t.Fatalf("%v %+v", err, ms)
 	}
 	if len(ms[0].Checksum()) != 64 || ms[0].Checksum() == ms[1].Checksum() {

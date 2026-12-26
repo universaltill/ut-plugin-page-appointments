@@ -5,6 +5,7 @@ import (
 
 	"github.com/universaltill/ut-plugin-page-appointments/src/engine"
 	"github.com/universaltill/ut-plugin-page-appointments/src/money"
+	"github.com/universaltill/ut-plugin-page-appointments/src/store"
 )
 
 // Booking is an appointment plus the one personal field the till keeps.
@@ -21,6 +22,14 @@ type Booking struct {
 	// A linked booking keeps no FirstName of its own.
 	CustomerRef  string
 	CustomerName string
+	// Online is who confirmed a booking made on the shop's public page
+	// (ut-docs#8637): "main_till" or "cloud"; "" for a booking made here.
+	// Only the one-booking read fills it (the panel says so).
+	Online string
+	// Overlap is why this visit shares its time with another one (the
+	// override's reason, ut-docs#8351 review round 3); "" = it does not.
+	// Only the one-booking read fills it.
+	Overlap string
 }
 
 // Staff is a bookable resource with its display name. A provider-mastered
@@ -82,6 +91,32 @@ type Change struct {
 	Enqueue *Queued
 }
 
+// InUse is who has a visit the calendar draws in a range: who leads one, and
+// who any holds (the lead included).
+type InUse struct{ Leads, Held map[string]bool }
+
+// inUse reads InUse off bookings already read.
+func inUse(bs []Booking) InUse {
+	u := InUse{Leads: map[string]bool{}, Held: map[string]bool{}}
+	for _, b := range bs {
+		if shown(b) {
+			u.Leads[b.ResourceID] = true
+			for _, h := range engine.HoldsOf(b.Appointment) {
+				u.Held[h.ResourceID] = true
+			}
+		}
+	}
+	return u
+}
+
+// Month is the month view's read: the visits of each day, and the first of
+// them by start then id. A visit in First has only its id, resource, start,
+// state, first name and customer.
+type Month struct {
+	Count []int
+	First []Booking
+}
+
 // Store is what the calendar needs from persistence; adapter.Store implements
 // it on store.Repository (ut-docs#7208). Bookings returns the current rows
 // (never superseded ones, any state) that overlap [from, to). Booking returns
@@ -98,6 +133,11 @@ type Store interface {
 	// off the overlay offers no "Take to till" suggestions (ut-docs#7115).
 	Handoff() (bool, error)
 	Bookings(from, to time.Time) ([]Booking, error)
+	// Month reads what the month view shows of the days between bounds (each
+	// day's start and, last, the end of the last day), not every visit:
+	// a busy month is over a thousand. pick is told who is in use there and
+	// answers whose visits (as the lead) are counted and named.
+	Month(bounds []time.Time, perDay int, pick func(InUse) []string) (Month, error)
 	Booking(id string) (Booking, bool, error)
 	Queue() ([]Queued, error)
 	Commit(Change) error
@@ -159,4 +199,14 @@ type Deps struct {
 	// name, active) for the manager's link page; nil or an error: the link
 	// page says the till did not share the list.
 	Users func() ([]TillUser, error)
+}
+
+// overlapText is the reason two visits share a time, in the shop's language:
+// a reason the plugin recorded itself is shown by its key; one a manager
+// typed is shown as typed (review round 4 of ut-docs#8351, B4-L2).
+func (e *env) overlapText(reason string) string {
+	if reason == store.OverlapOnlineTaken {
+		return e.t.s("appt.cal.overlap.online_taken")
+	}
+	return reason
 }

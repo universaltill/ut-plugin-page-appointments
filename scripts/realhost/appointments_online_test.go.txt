@@ -1,0 +1,377 @@
+package plugins
+
+// COPIED into the till's internal/plugins by scripts/realhost.sh; never
+// committed there. Online booking on the REAL host (ut-docs#8637): the real
+// manifest validator on the cloud_records block and the plugin settings, the
+// real cloud_snapshot_put gate (first-party, plan, the shop's own switch read
+// from the plugin settings store), the real settings_get, and the booking
+// event dispatched through the real wazero runtime into the plugin-owned
+// database. The upload itself and the cloud directive are core's own tests.
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/universaltill/universal-till/internal/data"
+	"github.com/universaltill/universal-till/internal/db"
+	"github.com/universaltill/universal-till/internal/paths"
+)
+
+type apptCloudEnv struct{ plan bool }
+
+func (apptCloudEnv) FirstParty(context.Context, string) bool { return true }
+func (e apptCloudEnv) PlanAllows(_ context.Context, c string) bool {
+	return e.plan && c == "online_booking"
+}
+
+func TestAppointmentsRealHost_Online_8637(t *testing.T) {
+	artifact := os.Getenv("APPT_ARTIFACT")
+	if artifact == "" {
+		t.Skip("APPT_ARTIFACT not set (run scripts/realhost.sh in ut-plugin-page-appointments)")
+	}
+	ctx := context.Background()
+	root := t.TempDir()
+	prev := paths.DataDir()
+	paths.Init(root)
+	t.Cleanup(func() { closeAllPluginData(); paths.Init(prev) })
+	database, err := db.Open(filepath.Join(root, "till.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { database.Close() })
+
+	stage := t.TempDir()
+	apptExtract(t, artifact, stage)
+	mf, err := os.Open(filepath.Join(stage, "manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := ParseManifest(mf)
+	mf.Close()
+	if err != nil {
+		t.Fatalf("the till's manifest validator refuses the manifest: %v", err)
+	}
+	id := m.ID
+	block, err := m.CloudRecordsBlock()
+	if err != nil || block == nil {
+		t.Fatalf("cloud_records block: %+v %v", block, err)
+	}
+	decl, ok := block.SnapshotDecl("availability")
+	if !ok || decl.Purpose != CloudPurposeFunction || decl.RequiresCap != "online_booking" || decl.RequiresSetting != "online_booking_enabled" ||
+		len(decl.Personal) != 2 || decl.Personal[0] != CloudPersonalStaff || decl.Personal[1] != CloudPersonalClientRef {
+		t.Fatalf("snapshot declaration %+v", decl)
+	}
+	const seededVersion = "1.0.0"
+	codeDir := filepath.Join(root, "plugins", id, seededVersion)
+	if err := os.MkdirAll(filepath.Dir(codeDir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(stage, codeDir); err != nil {
+		t.Fatal(err)
+	}
+	seedPlugin(t, database.DB, id)
+	grantPerm(t, database.DB, id, "storage")
+	for _, p := range m.Permissions {
+		grantPerm(t, database.DB, id, p)
+	}
+	if _, err := migrateDataForInstall(ctx, m, codeDir, ""); err != nil {
+		t.Fatalf("migrations on install: %v", err)
+	}
+	if _, err := database.DB.Exec(`INSERT INTO items(id, sku, name, base_price, is_active) VALUES('itm-cut','cut','Haircut', 2500, 1)`); err != nil {
+		t.Fatal(err)
+	}
+	SetCloudRecordsEnv(apptCloudEnv{plan: true})
+	t.Cleanup(func() { SetCloudRecordsEnv(nil) })
+
+	wasm := filepath.Join(codeDir, "bin", "plugin.wasm")
+	send := func(typ string, payload any) (string, error) {
+		t.Helper()
+		w := NewWasmRuntime(t.TempDir())
+		defer w.Close(ctx)
+		if err := w.load(context.Background(), id, seededVersion, wasm); err != nil {
+			t.Fatalf("load: %v", err)
+		}
+		w.mu.Lock()
+		w.db = database.DB
+		w.mu.Unlock()
+		body, _ := json.Marshal(payload)
+		out, err := w.HandleEvent(ctx, id, Event{ID: "ev", Type: typ, Timestamp: time.Now(), Payload: body})
+		return string(out), err
+	}
+	must := func(typ string, payload any) string {
+		t.Helper()
+		out, err := send(typ, payload)
+		if err != nil {
+			t.Fatalf("%s: %v", typ, err)
+		}
+		return out
+	}
+	act := func(v, a string, form map[string]any) string {
+		return must("ui.action.ask", map[string]any{"view": v, "action": a, "locale": "en", "form": form})
+	}
+	out := act("appointments.resources", "save_resource", map[string]any{"resource": "_new", "name": "Ana", "kind": "staff", "status": "active"})
+	rid := regexp.MustCompile(`"value":"([0-9a-f-]{36})"`).FindStringSubmatch(out)
+	if rid == nil {
+		t.Fatalf("no resource id in %s", out)
+	}
+	for wd := 0; wd < 7; wd++ {
+		act("appointments.hours", "add_hours", map[string]any{"resource": rid[1], "weekday": strconv.Itoa(wd), "start": "09:00", "end": "17:00"})
+	}
+	if o := act("appointments.services", "save_service", map[string]any{"sku": "cut", "duration_min": "30", "buffer_min": "5", "all_resources": true, "active": true}); strings.Contains(o, "error") {
+		t.Fatalf("save_service: %s", o)
+	}
+
+	queue := data.NewCloudSnapshotRepo(database.DB)
+	queued := func() []data.CloudSnapshotQueued {
+		t.Helper()
+		rows, err := queue.Sendable(ctx, time.Now().UTC().Add(time.Hour), 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rows
+	}
+	tick := m.Schedules[0].Event
+
+	// 1. off (the default): the admin actions above and a tick queued nothing
+	must(tick, map[string]any{})
+	if rows := queued(); len(rows) != 0 {
+		t.Fatalf("the feed was queued while online booking is off: %d rows", len(rows))
+	}
+
+	// 2. a manager switches it on in the plugin settings: the next tick queues feed P
+	if err := data.NewPluginRepo(database.DB).UpsertPluginSetting(ctx, id, "online_booking_enabled", "true"); err != nil {
+		t.Fatal(err)
+	}
+	must(tick, map[string]any{})
+	rows := queued()
+	if len(rows) != 1 || rows[0].PluginID != id || rows[0].Name != "availability" {
+		t.Fatalf("queue after switching on: %+v", rows)
+	}
+	type projection struct {
+		Rev           int64     `json:"rev"`
+		AsOf          time.Time `json:"as_of"`
+		EngineVersion string    `json:"engine_version"`
+		Timezone      string    `json:"timezone"`
+		Policy        struct {
+			Mode               string `json:"mode"`
+			StepMin            int    `json:"step_min"`
+			LeadMin            int    `json:"lead_min"`
+			HorizonDays        int    `json:"horizon_days"`
+			RequestTTLMin      int    `json:"request_ttl_min"`
+			InstantMaxAgeHours int    `json:"instant_max_age_hours"`
+			InstantMinLeadMin  int    `json:"instant_min_lead_min"`
+		} `json:"policy"`
+		Resources []struct {
+			ID     string `json:"id"`
+			Label  string `json:"label"`
+			Kind   string `json:"kind"`
+			Active bool   `json:"active"`
+		} `json:"resources"`
+		Hours []struct {
+			ResourceID string `json:"resource_id"`
+			Weekday    int    `json:"weekday"`
+			Start      string `json:"start"`
+			End        string `json:"end"`
+		} `json:"hours"`
+		Services []struct {
+			SKU           string   `json:"sku"`
+			Name          string   `json:"name"`
+			PriceMinor    int64    `json:"price_minor"`
+			Currency      string   `json:"currency"`
+			ActiveMin     int      `json:"active_min"`
+			ProcessingMin int      `json:"processing_min"`
+			BufferMin     int      `json:"buffer_min"`
+			ResourceIDs   []string `json:"resource_ids"`
+			Online        bool     `json:"online"`
+		} `json:"services"`
+		Busy []struct {
+			ResourceID string    `json:"resource_id"`
+			Start      time.Time `json:"start"`
+			End        time.Time `json:"end"`
+		} `json:"busy"`
+		Released []string `json:"released,omitempty"`
+		ReleasedMoved []struct {
+			ID    string    `json:"id"`
+			Start time.Time `json:"start"`
+		} `json:"released_moved,omitempty"`
+	}
+	read := func(raw []byte) projection {
+		t.Helper()
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.DisallowUnknownFields() // the cloud decodes strictly
+		var p projection
+		if err := dec.Decode(&p); err != nil {
+			t.Fatalf("feed P: %v\n%s", err, raw)
+		}
+		return p
+	}
+	p := read(rows[0].Payload)
+	if p.Timezone != "Europe/London" || p.Policy.Mode != "request" || len(p.Resources) != 1 || p.Resources[0].ID != rid[1] || p.Resources[0].Label != "Ana" ||
+		len(p.Hours) != 7 || len(p.Services) != 1 || p.Services[0].SKU != "cut" || p.Services[0].Name != "Haircut" || p.Services[0].PriceMinor != 2500 ||
+		p.Services[0].ActiveMin != 30 || p.Services[0].BufferMin != 5 || len(p.Services[0].ResourceIDs) != 1 || len(p.Busy) != 0 {
+		t.Fatalf("feed P: %s", rows[0].Payload)
+	}
+
+	// 3. a booking from the public page: booked, on the calendar, the feed says busy
+	loc, _ := time.LoadLocation("Europe/London")
+	tomorrow := time.Now().In(loc).AddDate(0, 0, 1)
+	start := time.Date(tomorrow.Year(), tomorrow.Month(), tomorrow.Day(), 11, 0, 0, 0, loc).UTC()
+	booking := func(bid string, at time.Time) map[string]any {
+		return map[string]any{"v": 1, "booking_id": bid, "cloud_seq": 1, "status": "requested", "confirmed_by": "", "sku": "cut", "resource_id": rid[1],
+			"starts_at": at.Format(time.RFC3339), "ends_at": at.Add(35 * time.Minute).Format(time.RFC3339), "first_name": "Alex",
+			"price_minor": 2500, "currency": "GBP", "created_at": time.Now().UTC().Format(time.RFC3339),
+			"expires_at": time.Now().UTC().Add(2 * time.Hour).Format(time.RFC3339)}
+	}
+	const bid = "9f2c0a1b3c4d5e6f708192a3b4c5d6e7"
+	created := id + ".booking.created"
+	if got := must(created, booking(bid, start)); got != `{"result":"accepted"}` {
+		t.Fatalf("booking reply %s", got)
+	}
+	day := must("ui.view.ask", map[string]any{"view": "appointments.day", "locale": "en", "params": map[string]string{"date": tomorrow.Format("2006-01-02")}})
+	if !strings.Contains(day, "Alex") {
+		t.Fatalf("the online booking is not on the calendar: %s", day)
+	}
+	rows = queued()
+	if len(rows) != 1 {
+		t.Fatalf("queue after the booking: %+v", rows)
+	}
+	p = read(rows[0].Payload)
+	if len(p.Busy) != 1 || !p.Busy[0].Start.Equal(start) || !p.Busy[0].End.Equal(start.Add(35*time.Minute)) {
+		t.Fatalf("busy after the booking: %s", rows[0].Payload)
+	}
+	if bytes.Contains(rows[0].Payload, []byte("Alex")) || bytes.Contains(rows[0].Payload, []byte(bid)) {
+		t.Fatal("the feed carries the name or the booking id")
+	}
+	// redelivery answers the same; a second person for the same time is declined
+	if got := must(created, booking(bid, start)); got != `{"result":"accepted"}` {
+		t.Fatalf("redelivery %s", got)
+	}
+	if got := must(created, booking("aaaa0a1b3c4d5e6f708192a3b4c5d6e7", start.Add(15*time.Minute))); got != `{"result":"declined","reason":"slot_taken"}` {
+		t.Fatalf("second booking %s", got)
+	}
+	if _, err := send(created, map[string]any{"v": 7}); err == nil {
+		t.Fatal("a payload of another version was answered")
+	}
+
+	// 4. the page link the cloud sends is shown on the Settings page
+	key := strings.Repeat("ab", 16)
+	if got := must(id+".online.page", map[string]any{"v": 1, "public_key": key, "url": "https://booking.example/" + key}); got != `{"result":"ok"}` {
+		t.Fatalf("online.page reply %s", got)
+	}
+	if page := must("ui.view.ask", map[string]any{"view": "appointments.settings", "locale": "en"}); !strings.Contains(page, "https://booking.example/"+key) {
+		t.Fatalf("no link on the settings page: %s", page)
+	}
+
+	// 4a. the cloud deleted its copy and asks for the availability again
+	// (ut-docs#8705): an unchanged feed is queued at once
+	askedBefore := queued()[0].Rev
+	if got := must(id+".availability.wanted", map[string]any{"v": 1}); got != `{"result":"ok"}` {
+		t.Fatalf("availability.wanted reply %s", got)
+	}
+	if rows := queued(); len(rows) != 1 || rows[0].Rev <= askedBefore {
+		t.Fatalf("the ask queued no new feed: %+v", rows)
+	}
+
+	// 4b. cancel from the till (ut-docs#8692): staff cancel the online booking
+	// on the calendar; the same action queues a new feed that lists the
+	// cloud's booking id as released and no longer says the time is busy.
+	// Before the cancel nothing is listed. The real SQL (a recursive walk of
+	// the move chain) runs on the till's own plugin database here.
+	if p := read(queued()[0].Payload); len(p.Released) != 0 || bytes.Contains(queued()[0].Payload, []byte("released")) {
+		t.Fatalf("released before any cancel: %s", queued()[0].Payload)
+	}
+	revBefore := queued()[0].Rev
+	if o := act("appointments.day", "do_cancels_"+bid, nil); strings.Contains(o, `"error"`) {
+		t.Fatalf("cancel: %s", o)
+	}
+	rows = queued()
+	if len(rows) != 1 || rows[0].Rev <= revBefore {
+		t.Fatalf("the cancel queued no new feed: %+v", rows)
+	}
+	p = read(rows[0].Payload)
+	if len(p.Released) != 1 || p.Released[0] != bid || len(p.Busy) != 0 {
+		t.Fatalf("feed after the cancel: %s", rows[0].Payload)
+	}
+	if bytes.Contains(rows[0].Payload, []byte("Alex")) {
+		t.Fatal("the feed carries the name")
+	}
+
+	// 4c. a cloud that does not know the released list refused that snapshot
+	// (400 invalid_request; core stores the code): the plugin reads it with
+	// the real cloud_records_status and the next tick queues a plain feed,
+	// so the availability keeps arriving. The list is held back for six hours.
+	if _, err := database.DB.Exec(`UPDATE plugin_cloud_snapshot SET last_refusal = 'invalid_request' WHERE plugin_id = ? AND name = 'availability'`, id); err != nil {
+		t.Fatal(err)
+	}
+	revBefore = rows[0].Rev
+	must(tick, map[string]any{})
+	rows = queued()
+	if len(rows) != 1 || rows[0].Rev <= revBefore || bytes.Contains(rows[0].Payload, []byte("released")) {
+		t.Fatalf("no plain feed after the cloud refused the released list: %+v", rows)
+	}
+	if p := read(rows[0].Payload); len(p.Busy) != 0 || len(p.Services) != 1 {
+		t.Fatalf("plain feed: %s", rows[0].Payload)
+	}
+	revBefore = rows[0].Rev
+	must(tick, map[string]any{})
+	if rows = queued(); len(rows) != 1 || rows[0].Rev != revBefore {
+		t.Fatalf("the held-back list flapped: %+v", rows)
+	}
+
+	// 4d. core dropped the queued snapshot behind the plugin's back (the
+	// permission revoked and granted again, the plugin disabled and enabled):
+	// the real cloud_records_status has no row for the feed, and the next
+	// tick queues the unchanged feed again.
+	if _, err := database.DB.Exec(`DELETE FROM plugin_cloud_snapshot WHERE plugin_id = ? AND name = 'availability'`, id); err != nil {
+		t.Fatal(err)
+	}
+	if rows = queued(); len(rows) != 0 {
+		t.Fatalf("setup: the snapshot row is still there: %+v", rows)
+	}
+	must(tick, map[string]any{})
+	if rows = queued(); len(rows) != 1 || len(read(rows[0].Payload).Services) != 1 {
+		t.Fatalf("a withdrawn feed was not put again on the next tick: %+v", rows)
+	}
+
+	// 4e. the client's own changes (ut-docs#8351): a move answers yes and the
+	// visit stands at the new time only; a cancel frees it. Both queue a new
+	// feed at once.
+	const mine = "bbbb0a1b3c4d5e6f708192a3b4c5d6e7"
+	if got := must(created, booking(mine, start)); got != `{"result":"accepted"}` {
+		t.Fatalf("booking to change: %s", got)
+	}
+	to := start.Add(90 * time.Minute)
+	move := map[string]any{"v": 1, "change_id": "cccc0a1b3c4d5e6f708192a3b4c5d6e7", "booking_id": mine, "from_starts_at": start.Format(time.RFC3339),
+		"starts_at": to.Format(time.RFC3339), "ends_at": to.Add(35 * time.Minute).Format(time.RFC3339), "resource_id": rid[1],
+		"expires_at": time.Now().UTC().Add(2 * time.Hour).Format(time.RFC3339)}
+	for i := 0; i < 2; i++ { // delivered twice, applied once
+		if got := must(id+".booking.move", move); got != `{"result":"accepted"}` {
+			t.Fatalf("move reply %s", got)
+		}
+	}
+	if p := read(queued()[0].Payload); len(p.Busy) != 1 || !p.Busy[0].Start.Equal(to) {
+		t.Fatalf("busy after the move: %s", queued()[0].Payload)
+	}
+	if got := must(id+".booking.cancelled", map[string]any{"v": 1, "change_id": "dddd0a1b3c4d5e6f708192a3b4c5d6e7", "booking_id": mine, "starts_at": to.Format(time.RFC3339)}); got != `{"result":"accepted"}` {
+		t.Fatalf("cancel reply %s", got)
+	}
+	if p := read(queued()[0].Payload); len(p.Busy) != 0 {
+		t.Fatalf("busy after the client's cancel: %s", queued()[0].Payload)
+	}
+
+	// 5. a plan without online booking: the gate answers "not now" and the tick stays clean
+	SetCloudRecordsEnv(apptCloudEnv{plan: false})
+	act("appointments.services", "save_service", map[string]any{"sku": "cut", "duration_min": "45", "buffer_min": "5", "all_resources": true, "active": true})
+	must(tick, map[string]any{})
+	if p := read(queued()[0].Payload); p.Services[0].ActiveMin != 30 {
+		t.Fatalf("a snapshot was queued through a closed gate: %+v", p.Services)
+	}
+}

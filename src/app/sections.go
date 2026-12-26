@@ -2,10 +2,13 @@ package app
 
 import (
 	"encoding/json"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/universaltill/ut-plugin-page-appointments/src/admin"
 	"github.com/universaltill/ut-plugin-page-appointments/src/calendar"
+	"github.com/universaltill/ut-plugin-page-appointments/src/flat"
 )
 
 // One tile (owner 2026-12-16): the plugin has one menu page, Appointments
@@ -160,6 +163,14 @@ func decorate(ans any, sec *section, op *calendar.Operator, linkedOnly bool) (an
 	if linkedOnly {
 		return ans, nil
 	}
+	if out, ok := decorateGrid(ans, op); ok {
+		return out, nil
+	}
+	return decorateAny(ans, sec, op)
+}
+
+// decorateAny is decorate for a document of any shape.
+func decorateAny(ans any, sec *section, op *calendar.Operator) (any, error) {
 	raw, err := json.Marshal(ans)
 	if err != nil {
 		return nil, err
@@ -214,6 +225,63 @@ func decorate(ans any, sec *section, op *calendar.Operator, linkedOnly bool) (an
 	return json.RawMessage(mustJSON(m)), nil
 }
 
+// decorateGrid is decorate for the calendar itself (a grid under its own
+// toolbar), the big documents: the navigation goes straight into the
+// document, which is written once, instead of written, read back and written
+// again. That took half of the month view's time in the guest (#8351). The
+// answer is the same text; false leaves it to decorate.
+func decorateGrid(ans any, op *calendar.Operator) (json.RawMessage, bool) {
+	a, ok := ans.(calendar.Answer)
+	if !ok || a.Document == nil || a.Redirect != "" {
+		return nil, false
+	}
+	d := a.Document
+	at, grid := -1, false
+	for i, c := range d.Components {
+		switch c["type"] {
+		case "toolbar":
+			if at < 0 {
+				at = i
+			}
+		case "time_grid", "month_grid":
+			grid = true
+		}
+	}
+	if at < 0 || !grid {
+		return nil, false
+	}
+	gs, ok := d.Components[at]["groups"].([]calendar.Component)
+	if !ok {
+		return nil, false
+	}
+	below := slices.IndexFunc(gs, func(g calendar.Component) bool { return g["place"] == "below" })
+	if below < 0 {
+		below = len(gs)
+	}
+	var groups []any
+	for i, g := range gs {
+		if i == below {
+			groups = append(groups, navRows(nav(nil, op))...)
+		}
+		groups = append(groups, g)
+	}
+	if below == len(gs) {
+		groups = append(groups, navRows(nav(nil, op))...)
+	}
+	comps := slices.Clone(d.Components)
+	comps[at] = maps.Clone(comps[at])
+	comps[at]["groups"] = groups
+	doc := map[string]any{"version": d.Version, "components": comps}
+	if len(d.Title) > 0 {
+		doc["title"] = d.Title
+	}
+	if d.Refresh != nil {
+		doc["refresh"] = d.Refresh
+	}
+	out, err := flat.Append(nil, map[string]any{"document": doc})
+	return out, err == nil
+}
+
 // markActions prefixes every posted action in the components (buttons,
 // forms, toolbar items, table row actions, action rows and menus), never a
 // GET link. Over-long names are left alone (the section then answers the
@@ -238,9 +306,11 @@ func markActions(v any, prefix string) {
 func key(k string) map[string]any { return map[string]any{"key": k} }
 
 // nav is the slim section navigation: the main sections, then the sub
-// pages of Team or Settings.
+// pages of Team or Settings. The role is read as the handler reads it
+// (Operator.IsManager: no operator, sign-in off, has no role limits), so
+// the bar offers exactly the sections the handler serves.
 func nav(sec *section, op *calendar.Operator) map[string]any {
-	mgr := op != nil && op.IsManager()
+	mgr := op.IsManager()
 	tab, sub := "", ""
 	if sec != nil {
 		tab, sub = sec.tab, sec.sub

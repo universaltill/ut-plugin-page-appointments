@@ -36,6 +36,14 @@ writer). Manifest contract: ut-docs `reference/plugin-manifest.md`.
   `calpref:<user>`). There is no day list (removed, owner 2026-12-16): the
   walk-in queue is on the Walk-ins and waiting list page (`waitlist.go`,
   `walkinsDocument`); `view=list` and `day_`/`today` just draw the calendar.
+  The month never reads its visits in full: `Store.Month` (`src/store/month.go`)
+  has the database count them per day and person and hand out the few lines
+  each day shows (ut-docs#8351). A new month feature must stay inside that.
+  Android tills interpret the plugin, about 6 times slower than a Mac does, and
+  a view gets 2 s: do work once per screen, not per visit, person or service.
+  The grid's free slots come from `engine.StartSearch`, which must decide as
+  `VisitAvailability` does (property test); `TestCalendarViews_Cost` holds what
+  a view may cost.
   One booking's length: `length.go` (panel stepper, grid drag via
   `resize_action`, `engine.Resized` + `engine.LongestVisit`). Who does what:
   `engine.DoneBy`, admin page `appointments.whodoes` (`src/admin/services.go`).
@@ -75,10 +83,15 @@ writer). Manifest contract: ut-docs `reference/plugin-manifest.md`.
   (pure over interfaces). `src/adapter` implements `calendar.Store` and
   `checkout.Store` on the repository (crash-safe write order: the host has no
   transaction).
+- The till starts the plugin anew for every ask, so start-up work and
+  reflection are paid on each tap: patterns are `src/lazyre` (compiled when
+  first used, guard test), rows and texts are read, and the calendar's answer
+  is written, by `src/flat` (a subset; anything else falls back to
+  encoding/json, and tests and fuzzing hold the two equal).
 - `src/hostdb` (db_exec/db_query), `src/hostview` (view_query) — the only
   code that calls host functions, through the Go guest SDK. `src/app` routes
   events (`ui.view.ask`, `ui.action.ask`, `sale.completed`, the schedule
-  tick); it has no build
+  tick, the two online booking events); it has no build
   tag, so the whole plugin runs natively in tests on the SDK's fake host.
 - Checkout handoff (ut-docs#7115): the overlay view `appointments.till`
   (`src/calendar/overlay.go`, the only place that draws core `suggestions`;
@@ -112,13 +125,43 @@ writer). Manifest contract: ut-docs `reference/plugin-manifest.md`.
   through `customers_names`). `customer.erased` blanks the first name on
   every row of each linked booking's chain and on that customer's
   waiting-list rows, then drops the links (`store.ForgetCustomer`).
-  Online booking is not wired: its settings (online lead, horizon,
-  auto-confirm, new persons, a type's "Bookable online") are kept in the
-  store but not shown or read from a post. `min_pos_version` is 0.43.0, the
-  first till with `time_grid`, `month_grid`, `resize_action` and
-  `customers_names` (`validate.sh` checks it; core does not enforce it at
-  install today). The shop zone stays a setting (default Europe/London):
-  `shop.context.v2` carries no time zone.
+  The shop zone stays a setting (default Europe/London): `shop.context.v2`
+  carries no time zone.
+- Online booking (0.6.0, ut-docs#8637; ADR-0267, ADR-0270; the wire shapes
+  are the shared contract of 2026-12-23, mirrored by ut-cloud
+  `internal/bookinghost.Projection`, which decodes strictly: never add a
+  field to the feed before the cloud knows it). `src/feed` is the pure
+  builder of feed P (snapshot `availability`, 256 KiB: staff data, plus
+  `released`, the cloud's own booking ids of online visits cancelled or
+  marked no-show on the till, ut-docs#8692, declared `client_ref`, and in
+  `released_moved` the last start of those staff had moved; no name,
+  no id of the till's own, no reason). `src/app/online.go` wires it:
+  `publishFeed` after every action and on the tick, put only when the
+  content hash changed or after six hours (hash and time are notes in the
+  settings table, `store.Note`), nothing while the manifest setting
+  `online_booking_enabled` is off (read with `settings_get`; core's gate
+  reads the same key). `src/online` applies `<id>.booking.created`: the
+  appointment id is the cloud's booking id, written by `Repository.Create`
+  like a desk booking with `source = own` (a source other than `own` is
+  treated as provider-mastered in about 15 places: do not write `online`
+  there before all of them are changed); the origin, the cloud sequence
+  and the first reply are in `online_bookings` (migration 0009), read
+  before anything else, so a replay answers the same. A `requested`
+  booking is refused by `engine.VisitAt` plus the locked protected times; a
+  `confirmed` one is never refused (override event, actor
+  `online.ForcedActor`). `<id>.booking.cancelled`, `<id>.booking.move` and
+  `<id>.booking.move_undone` (0.7.0, puts back a move the cloud refused)
+  (`src/online/change.go`, ut-docs#8351) are the client's own changes: a
+  change's answer is a row of `online_bookings` too, keyed by the change id,
+  with no appointment. `<id>.online.page` stores the page link (https
+  only). Lead time and horizon are on the Settings page; auto-confirm, "new
+  persons online" and a type's "Bookable online" are still stored but not
+  shown or read. `min_pos_version` is 0.46.0, the first till release that can
+  upload the feed, delete it at switch-off and deliver the event; `validate.sh` checks
+  it and the exact `cloud_records` block. Tills from v0.45.1 refuse to install
+  a version that asks for a newer till; v0.44.6 and v0.45.0 do not look at it.
+  Publish only after till v0.46.0 is out. A wider `cloud_records` declaration (a new item, a new
+  `personal` value) needs its own review record first (ADR-0270 section 3).
 - `src/main.go` — WASI command (`//go:build wasip1`); only plugs the real host
   functions into `app`. Imports `time/tzdata` (a wasip1 guest has no zoneinfo).
 
@@ -147,7 +190,10 @@ package). Run it before every push. CI re-runs it on GitHub-hosted runners
 only; it is not the test runner.
 
 `scripts/realhost.sh <till checkout>` is the real-host run (needs the till
-repo; not part of verify.sh).
+repo; not part of verify.sh). `scripts/realhost-slow.sh` estimates the calendar
+views on a slow till (Docker, a share of one CPU); the host gives a view 2 s.
+`scripts/realhost-speed.sh <till checkout> <artifact>` estimates them on an
+Android tablet (interpreter) and a Pi 4, for any version of the plugin.
 
 ## Release
 Merging a new `manifest.json` version to main releases it:

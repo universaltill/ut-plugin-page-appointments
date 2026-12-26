@@ -82,6 +82,29 @@ func TestOneTile_SectionsByRole(t *testing.T) {
 	}
 }
 
+// Operator sign-in off on the till: the ask carries no operator, and the
+// handler serves the manager sections (no role limits). The tab bar offers
+// them too, so they are reachable without typing a URL; a signed-in
+// cashier still gets the stricter bar (debug till 2026-12-23).
+func TestOneTile_SignInOffShowsEverySection(t *testing.T) {
+	r := newRig(t)
+	seedShop(t, r)
+	cal := r.send(t, "ui.view.ask", map[string]any{"view": "appointments.day", "locale": "en"})
+	for _, want := range []string{`"tab":"waitlist"`, `"tab":"board"`, `"tab":"services"`, `"tab":"team"`, `"tab":"settings"`, "time_grid"} {
+		if !strings.Contains(cal, want) {
+			t.Fatalf("calendar with sign-in off lacks %s: %s", want, cal)
+		}
+	}
+	st := r.send(t, "ui.view.ask", map[string]any{"view": "appointments.day", "locale": "en", "params": map[string]string{"tab": "settings"}})
+	if strings.Contains(st, "forbidden") || !strings.Contains(st, `"current":true,"label":{"key":"appointments.nav.tab.settings"}`) {
+		t.Fatalf("settings with sign-in off: %s", st)
+	}
+	c := r.send(t, "ui.view.ask", map[string]any{"view": "appointments.day", "locale": "en", "operator": cash})
+	if strings.Contains(c, `"tab":"services"`) || strings.Contains(c, `"tab":"team"`) || strings.Contains(c, `"tab":"settings"`) {
+		t.Fatalf("a signed-in cashier sees manager sections: %s", c)
+	}
+}
+
 func TestOneTile_SectionPagesAndTheirActions(t *testing.T) {
 	r := newRig(t)
 	seedShop(t, r)

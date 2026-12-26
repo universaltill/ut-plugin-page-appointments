@@ -150,6 +150,12 @@ func (e *env) detail(b Booking, lead ...Component) *Document {
 	if b.Source == "provider" {
 		doc.Components = append(doc.Components, notice("info", Key("appt.cal.provider_note")))
 	}
+	if b.Online != "" {
+		doc.Components = append(doc.Components, para(Key("appt.cal.booked_online")))
+	}
+	if b.Overlap != "" {
+		doc.Components = append(doc.Components, notice("warn", e.t.lit("appt.cal.two_visits", e.overlapText(b.Overlap))))
+	}
 	for _, l := range b.Lines {
 		// who does what changed since the booking: it stays, said plainly
 		if sv, ok := e.serviceBySKU(l.SKU); ok && !engine.DoneBy(sv.Service, b.ResourceID) {

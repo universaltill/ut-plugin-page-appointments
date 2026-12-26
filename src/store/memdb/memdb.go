@@ -325,6 +325,12 @@ func (d *DB) Exec(_ context.Context, q string, a ...any) (int64, error) {
 		return d.del("staff_links", func(o rec) bool { return o["resource_id"] == a[0] }), nil
 	case store.SQLPurgeCalls:
 		return d.del("queue_calls", func(o rec) bool { return o["at_utc"].(int64) < asInt(a[0]) }), nil
+	case store.SQLInsertOnlineBooking: // INSERT OR IGNORE
+		if d.find("online_bookings", func(o rec) bool { return o["booking_id"] == a[0] }) >= 0 {
+			return 0, nil
+		}
+		return 1, d.insert("online_bookings", rec{"booking_id": asStr(a[0]), "appointment_id": asStr(a[1]), "cloud_seq": asInt(a[2]),
+			"status": asStr(a[3]), "confirmed_by": asStr(a[4]), "reply": asStr(a[5]), "received_at": asInt(a[6])}, "booking_id")
 	case store.SQLInsertOutbox:
 		if d.find("completion_outbox", func(o rec) bool { return o["appointment_id"] == a[0] }) >= 0 {
 			return 0, nil
@@ -427,6 +433,15 @@ func (d *DB) listCurrent(a []any) []rec {
 		}
 	}
 	return sorted(m, sortKeys("start_utc", "id"))
+}
+
+// shown is the state list of the month statements.
+func shown(r rec) bool {
+	switch r["state"] {
+	case "booked", "confirmed", "checked_in", "in_service", "completed":
+		return true
+	}
+	return false
 }
 
 func (d *DB) holdsResource(id any, res string) bool {
@@ -599,6 +614,68 @@ func (d *DB) Query(_ context.Context, q string, a ...any) ([]byte, error) {
 			}
 		}
 		rows = project(sorted(m, sortKeys("appointment_id")), "appointment_id", "customer_ref", "source")
+	case store.SQLListOnlineWindow:
+		cur := map[string]bool{}
+		for _, r := range d.listCurrent(a) {
+			cur[r["id"].(string)] = true
+		}
+		var m []rec
+		for _, o := range d.tables["online_bookings"] {
+			if cur[asStr(o["appointment_id"])] {
+				m = append(m, o)
+			}
+		}
+		rows = project(sorted(m, sortKeys("appointment_id")), "appointment_id", "confirmed_by")
+	case store.SQLListReleasedOnline:
+		from, to, now, limit := asInt(a[0]), asInt(a[1]), asInt(a[2]), int(asInt(a[3]))
+		var m []rec
+		for _, o := range d.tables["online_bookings"] {
+			id := asStr(o["appointment_id"])
+			if id == "" {
+				continue
+			}
+			first := d.find("appointments", func(x rec) bool { return x["id"] == id })
+			for hop := 0; hop < 1000; hop++ { // follow a move to the live row
+				i := d.find("appointments", func(x rec) bool { return x["supersedes_id"] == id })
+				if i < 0 {
+					break
+				}
+				id = asStr(d.tables["appointments"][i]["id"])
+			}
+			i := d.find("appointments", func(x rec) bool { return x["id"] == id })
+			if i < 0 || first < 0 {
+				continue
+			}
+			ap := d.tables["appointments"][i]
+			st, start := asStr(ap["state"]), asInt(ap["start_utc"])
+			if (st == "cancelled_by_client" || st == "cancelled_by_shop" || st == "no_show") && start >= from && start < to {
+				m = append(m, rec{"booking_id": o["booking_id"], "start_utc": start, "booked_start_utc": d.tables["appointments"][first]["start_utc"]})
+			}
+		}
+		sort.SliceStable(m, func(i, j int) bool {
+			si, sj := m[i]["start_utc"].(int64), m[j]["start_utc"].(int64)
+			if pi, pj := si < now, sj < now; pi != pj {
+				return pj // upcoming before past
+			} else if si != sj {
+				return (si < sj) != pi // upcoming: soonest first; past: most recent first
+			}
+			return asStr(m[i]["booking_id"]) < asStr(m[j]["booking_id"])
+		})
+		if len(m) > limit {
+			m = m[:limit]
+		}
+		rows = project(m, "booking_id", "start_utc", "booked_start_utc")
+	case store.SQLGetOnlineBooking, store.SQLOnlineOfAppointment:
+		col := "booking_id"
+		if q == store.SQLOnlineOfAppointment {
+			col = "appointment_id"
+		}
+		for _, r := range d.tables["online_bookings"] {
+			if r[col] == a[0] {
+				rows = project([]rec{r}, "booking_id", "appointment_id", "cloud_seq", "status", "confirmed_by", "reply", "received_at")
+				break
+			}
+		}
 	case store.SQLListStaffLinks:
 		rows = project(sorted(d.tables["staff_links"], sortKeys("resource_id")), "resource_id", "user_id", "linked_by", "linked_at")
 	case store.SQLListCalls:
@@ -623,6 +700,74 @@ func (d *DB) Query(_ context.Context, q string, a ...any) ([]byte, error) {
 			}
 		}
 		rows = project(m, "id", "appointment_id", "at", "actor_user_id", "kind", "from_state", "to_state", "reason", "conflicting_ids")
+	case store.SQLMonthCounts, store.SQLMonthFirst:
+		var days []int64
+		if err := json.Unmarshal([]byte(asStr(a[0])), &days); err != nil {
+			return nil, err
+		}
+		who := map[string]bool{}
+		if q == store.SQLMonthFirst {
+			var ids []string
+			if err := json.Unmarshal([]byte(asStr(a[3])), &ids); err != nil {
+				return nil, err
+			}
+			for _, id := range ids {
+				who[id] = true
+			}
+		}
+		for i := 0; i+1 < len(days); i++ {
+			var m []rec
+			count := map[string]int64{}
+			for _, r := range sorted(d.tables["appointments"], sortKeys("start_utc", "id")) {
+				at, res := r["start_utc"].(int64), asStr(r["resource_id"])
+				if at < days[i] || at >= days[i+1] || !shown(r) || d.superseded(asStr(r["id"])) {
+					continue
+				}
+				if who[res] && int64(len(m)) < asInt(a[4]) {
+					m = append(m, r)
+				}
+				count[res]++
+			}
+			if q == store.SQLMonthFirst {
+				rows = append(rows, project(m, "id", "resource_id", "start_utc", "state", "client_first_name")...)
+				continue
+			}
+			for res, n := range count {
+				m = append(m, rec{"day": int64(i), "resource_id": res, "n": n})
+			}
+			rows = append(rows, sorted(m, sortKeys("resource_id"))...)
+		}
+	case store.SQLResourcesInUse:
+		leads := map[string]int64{}
+		for _, r := range d.listCurrent([]any{a[0], a[1], ""}) {
+			if !shown(r) {
+				continue
+			}
+			for _, h := range d.holdsOf(r["id"]) {
+				leads[asStr(h["resource_id"])] += 0
+			}
+			leads[asStr(r["resource_id"])] = 1
+		}
+		for res, l := range leads {
+			rows = append(rows, rec{"resource_id": res, "leads": l})
+		}
+		rows = sorted(rows, sortKeys("resource_id"))
+	case store.SQLListOverridesFor:
+		var ids []string
+		if err := json.Unmarshal([]byte(asStr(a[0])), &ids); err != nil {
+			return nil, err
+		}
+		want := map[string]bool{}
+		for _, id := range ids {
+			want[id] = true
+		}
+		var m []rec
+		for _, r := range d.tables["appointment_events"] {
+			if r["kind"] == "conflict_override" && want[asStr(r["appointment_id"])] {
+				m = append(m, r)
+			}
+		}
+		rows = project(m, "appointment_id", "reason", "conflicting_ids")
 	case store.SQLNamedPage:
 		after, limit := asStr(a[0]), int(asInt(a[1]))
 		for _, r := range sorted(d.tables["appointments"], sortKeys("id")) {

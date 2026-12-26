@@ -2,7 +2,9 @@ package calendar
 
 import (
 	"fmt"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -183,7 +185,7 @@ func calFromAction(rest string) (calState, bool) {
 // people are the persons the screen shows: who serves, active or with a
 // booking in range; one person for a filter or "me". A sign-in linked to a
 // person that is not a manager sees only that person (scoped).
-func (e *env) people(s *calState, bs []Booking) ([]Staff, *Component) {
+func (e *env) people(s *calState, use InUse) ([]Staff, *Component) {
 	if e.mineOnly {
 		s.who = e.me.ID
 		return []Staff{*e.me}, nil
@@ -195,19 +197,11 @@ func (e *env) people(s *calState, bs []Booking) ([]Staff, *Component) {
 		}
 		s.who = e.me.ID
 	}
-	has := map[string]bool{}
-	for _, b := range bs {
-		if shown(b) {
-			for _, h := range engine.HoldsOf(b.Appointment) {
-				has[h.ResourceID] = true
-			}
-		}
-	}
 	var out []Staff
 	cols := map[string]bool{}
 	for _, st := range e.leadStaffAll() {
 		cols[st.ID] = true
-		if !st.Active && !has[st.ID] {
+		if !st.Active && !use.Held[st.ID] {
 			continue
 		}
 		if s.who != "all" && st.ID != s.who {
@@ -215,14 +209,14 @@ func (e *env) people(s *calState, bs []Booking) ([]Staff, *Component) {
 		}
 		out = append(out, st)
 	}
-	for _, st := range e.orphanLeads(bs, cols) {
+	for _, st := range e.orphanLeads(use, cols) {
 		if s.who == "all" || st.ID == s.who {
 			out = append(out, st)
 		}
 	}
 	if len(out) == 0 && s.who != "all" {
 		s.who = "all"
-		return e.people(s, bs)
+		return e.people(s, use)
 	}
 	if len(out) > maxTableCols {
 		out = out[:maxTableCols]
@@ -230,21 +224,15 @@ func (e *env) people(s *calState, bs []Booking) ([]Staff, *Component) {
 	return out, nil
 }
 
-// orphanLeads are the resources that lead a live booking in bs but have no
+// orphanLeads are the resources that lead a live booking in use but have no
 // column of their own (not in cols), in name order: a mixed 0.4.1 shop's
 // chair booked on its own is not "who" after the update, yet its stored
 // bookings must stay on the calendar (S4 follow-up 2026-12-21). Such a
 // column draws bookings only; it offers no free time (freeStartsIn).
-func (e *env) orphanLeads(bs []Booking, cols map[string]bool) []Staff {
-	lead := map[string]bool{}
-	for _, b := range bs {
-		if shown(b) && !cols[b.ResourceID] {
-			lead[b.ResourceID] = true
-		}
-	}
+func (e *env) orphanLeads(use InUse, cols map[string]bool) []Staff {
 	var out []Staff
 	for _, st := range e.staff {
-		if lead[st.ID] {
+		if use.Leads[st.ID] && !cols[st.ID] {
 			out = append(out, st)
 		}
 	}
@@ -274,12 +262,26 @@ func (e *env) leadStaffAll() []Staff {
 	return out
 }
 
+// slotStamp is at.Format(rowKeyTime) for a UTC time of a year of four digits.
+func slotStamp(at time.Time) string {
+	y, mo, d := at.Date()
+	h, mi, _ := at.Clock()
+	n := ((((int64(y)*100+int64(mo))*100+int64(d))*100+int64(h))*100 + int64(mi))
+	return strconv.FormatInt(n, 10)
+}
+
 // toneOf is a person's colour (1..8), stable in name order.
 func (e *env) toneOf(id string) int {
-	for i, st := range e.leadStaffAll() {
-		if st.ID == id {
-			return i%tones + 1
+	if e.tones == nil {
+		e.tones = map[string]int{}
+		for i, st := range e.leadStaffAll() {
+			if _, ok := e.tones[st.ID]; !ok {
+				e.tones[st.ID] = i%tones + 1
+			}
 		}
+	}
+	if n, ok := e.tones[id]; ok {
+		return n
 	}
 	return tones
 }
@@ -445,6 +447,9 @@ func addMonths(d engine.Date, n int) engine.Date {
 // calDocument draws the calendar screen for s; lead components (a result or
 // error notice) go between the toolbar and the grid.
 func (e *env) calDocument(s calState, lead ...Component) (*Document, error) {
+	if s.mode == calMonth {
+		return e.monthDocument(s, lead)
+	}
 	from, to := e.calRange(s)
 	bs, err := e.deps.Store.Bookings(from, to)
 	if err != nil {
@@ -462,21 +467,15 @@ func (e *env) calDocument(s calState, lead ...Component) (*Document, error) {
 	if _, ok := findBooking(bs, s.open); !ok && len(e.panelNotes)+len(e.panelTop) > 0 {
 		lead, e.panelTop, e.panelNotes = append(append(lead, e.panelTop...), e.panelNotes...), nil, nil
 	}
-	doc := &Document{Version: 1, Title: Key("appt.cal.title")}
-	cols, msg := e.people(&s, bs)
+	use := inUse(bs)
+	cols, msg := e.people(&s, use)
 	if msg != nil {
 		s.who = "all"
-		cols, _ = e.people(&s, bs)
+		cols, _ = e.people(&s, use)
 		lead = append([]Component{*msg}, lead...)
 	}
-	doc.Components = append(doc.Components, e.calToolbar(s, cols))
-	doc.Components = append(doc.Components, lead...)
+	doc := e.calHead(s, cols, lead)
 	if len(cols) == 0 {
-		doc.Components = append(doc.Components, emptyState(Key("appt.cal.no_staff"), e.t.lit("appt.cal.no_staff_body", e.noun(labels.Practitioner))))
-		return doc, nil
-	}
-	if s.mode == calMonth {
-		doc.Components = append(doc.Components, e.monthGrid(s, cols, bs))
 		return doc, nil
 	}
 	g, err := e.timeGrid(s, cols, bs, all)
@@ -493,6 +492,57 @@ func (e *env) calDocument(s calState, lead ...Component) (*Document, error) {
 			g["close_action"] = Component{"action": closeS.action(s.mode, s.date), "label": Key("appt.cal.grid.close")}
 			doc.Components = append(doc.Components, e.panel(s, b)...)
 		}
+	}
+	return doc, nil
+}
+
+// calHead is the top of a calendar screen: the toolbar, the lead components
+// and, in a shop with nobody to show, the empty state instead of a grid.
+func (e *env) calHead(s calState, cols []Staff, lead []Component) *Document {
+	doc := &Document{Version: 1, Title: Key("appt.cal.title")}
+	doc.Components = append(doc.Components, e.calToolbar(s, cols))
+	doc.Components = append(doc.Components, lead...)
+	if len(cols) == 0 {
+		doc.Components = append(doc.Components, emptyState(Key("appt.cal.no_staff"), e.t.lit("appt.cal.no_staff_body", e.noun(labels.Practitioner))))
+	}
+	return doc
+}
+
+// monthDocument draws the month. It reads counts and the visits it names,
+// never the month's visits in full: reading over a thousand of them took
+// most of a busy shop's month and could pass the host's deadline on a slow
+// till (ut-docs#8351). No booking is open in a month (a tapped one opens its
+// day), so an answer's notes go above the grid.
+func (e *env) monthDocument(s calState, lead []Component) (*Document, error) {
+	lead, e.panelTop, e.panelNotes = append(append(lead, e.panelTop...), e.panelNotes...), nil, nil
+	days := e.calDays(s)
+	bounds := make([]time.Time, 0, len(days)+1)
+	for _, d := range days {
+		from, _ := e.bounds(d)
+		bounds = append(bounds, from)
+	}
+	_, end := e.bounds(days[len(days)-1])
+	bounds = append(bounds, end)
+	var cols []Staff
+	m, err := e.deps.Store.Month(bounds, maxMonthLines, func(use InUse) []string {
+		var msg *Component
+		if cols, msg = e.people(&s, use); msg != nil {
+			s.who = "all"
+			cols, _ = e.people(&s, use)
+			lead = append([]Component{*msg}, lead...)
+		}
+		ids := make([]string, len(cols))
+		for i, c := range cols {
+			ids[i] = c.ID
+		}
+		return ids
+	})
+	if err != nil {
+		return nil, err
+	}
+	doc := e.calHead(s, cols, lead)
+	if len(cols) > 0 {
+		doc.Components = append(doc.Components, e.monthGrid(s, days, bounds, m))
 	}
 	return doc, nil
 }
@@ -575,31 +625,25 @@ func (e *env) timeGrid(s calState, people []Staff, bs, all []Booking) (Component
 		}
 	}
 	from, to := e.calRange(s)
-	// slotRules reads a day's blocks to a day past its end: read that reach
-	// for the whole range once.
-	reach, err := e.protectedBlocks(from, to.Add(24*time.Hour))
+	// Time kept for a type is only drawn: staff may book it.
+	blocks, err := e.protectedBlocks(from, to)
 	if err != nil {
 		return nil, err
 	}
-	var blocks []engine.ProtectedBlock
-	for _, b := range reach {
-		if b.Start.Before(to) && from.Before(b.End) {
-			blocks = append(blocks, b)
-		}
-	}
 	m := buildGridModel(e.loc, cols, bs, blocks, e.policy.SlotStepMin, e.now)
-	free := map[int]map[string]map[int64]bool{} // column -> person -> start
-	days := map[engine.Date]slotDay{}           // each date built once from the range
+	free := map[int]map[string]map[int64]bool{}       // column -> person -> start
+	searches := map[engine.Date]*engine.StartSearch{} // each date built once from the range
+	visits := layVisits(all)
 	for ci, c := range m.Cols {
 		if before(c.date, e.today()) {
 			continue
 		}
-		day, ok := days[c.date]
+		search, ok := searches[c.date]
 		if !ok {
-			day = e.dayFrom(c.date, all, reach)
-			days[c.date] = day
+			search = e.startSearch(c.date, visits)
+			searches[c.date] = search
 		}
-		fs, err := e.freeStartsIn(day, c.people, s.svc)
+		fs, err := e.freeStartsIn(search, c.people, s.svc)
 		if err != nil {
 			return nil, err
 		}
@@ -652,14 +696,19 @@ func (e *env) gridComponent(s calState, m gridModel, free map[int]map[string]map
 			shades = append(shades, x)
 		}
 		for _, b := range c.blocks {
-			x := Component{"col": ci, "from": b.from, "to": b.to, "title": Lit(e.clientName(b.b)),
-				"time": Lit(e.ltr(e.hm(b.b.Start) + "–" + e.hm(b.b.End))), "tone": e.toneOf(b.b.ResourceID)}
+			x := make(Component, 12) // sized, so that it does not grow
+			x["col"], x["from"], x["to"], x["title"] = ci, b.from, b.to, Lit(e.clientName(b.b))
+			x["time"], x["tone"] = Lit(e.ltr(e.hm(b.b.Start)+"–"+e.hm(b.b.End))), e.toneOf(b.b.ResourceID)
 			sub := e.serviceNames(b.b)
 			if !c.perPerson && len(c.people) > 1 {
 				sub = e.staffName(b.b.ResourceID) + " · " + sub
 			}
 			if b.b.State != engine.Booked && b.b.State != engine.Confirmed {
 				sub += " · " + e.stateWord(b.b.State)
+			}
+			if b.b.Overlap != "" {
+				// why two visits share this time, on the visit itself (B4-L2)
+				sub += " · " + e.t.s("appt.cal.two_visits", e.overlapText(b.b.Overlap))
 			}
 			x["subtitle"] = Lit(sub)
 			if b.b.State == engine.Completed {
@@ -689,12 +738,14 @@ func (e *env) gridComponent(s calState, m gridModel, free map[int]map[string]map
 		// free slots: the engine's starts, on the grid's step, not past
 		soon := ceilMinute(e.now)
 		taken := map[int]bool{}
+		weekday := e.weekday(c.date) + " " + fmt.Sprint(c.date.D) + " "
 		for _, p := range c.people {
+			person := ".s" + token(p.ID)
 			starts := make([]int64, 0, len(free[ci][p.ID]))
 			for u := range free[ci][p.ID] {
 				starts = append(starts, u)
 			}
-			sort.Slice(starts, func(i, j int) bool { return starts[i] < starts[j] })
+			slices.Sort(starts)
 			for _, u := range starts {
 				at := time.Unix(u, 0).UTC()
 				pos := m.pos(ci, at)
@@ -702,10 +753,10 @@ func (e *env) gridComponent(s calState, m gridModel, free map[int]map[string]map
 					continue
 				}
 				taken[pos] = true
-				key := "t" + at.Format(rowKeyTime)
-				label := e.t.s("appt.cal.grid.slot", e.weekday(c.date)+" "+fmt.Sprint(c.date.D)+" "+e.hm(at))
+				key := "t" + slotStamp(at)
+				label := e.t.s("appt.cal.grid.slot", weekday+e.hm(at))
 				if c.perPerson || len(c.people) == 1 {
-					key += ".s" + token(p.ID)
+					key += person
 					label = e.t.s("appt.cal.grid.slot_with", e.hm(at), p.Name)
 				}
 				if s.svc != "" {
@@ -783,30 +834,23 @@ func (e *env) shadeText(s gridShade) string {
 	return ""
 }
 
-// monthGrid: whole weeks, each day naming its first bookings.
-func (e *env) monthGrid(s calState, people []Staff, bs []Booking) Component {
-	on := map[string]bool{}
-	for _, p := range people {
-		on[p.ID] = true
-	}
+// monthGrid: whole weeks, each day naming its first bookings and counting the
+// rest. bounds are the days' starts, as in Store.Month.
+func (e *env) monthGrid(s calState, dates []engine.Date, bounds []time.Time, m Month) Component {
 	var wd []Component
 	for i := 1; i <= 7; i++ {
 		wd = append(wd, Key(fmt.Sprintf("appt.cal.wd.%d", i%7)))
 	}
 	var days []Component
-	for _, d := range e.calDays(s) {
-		df, dt := e.bounds(d)
+	first := m.First
+	for i, d := range dates {
 		var lines []Component
-		n := 0
-		for _, b := range bs {
-			if !shown(b) || !on[b.ResourceID] || b.Start.Before(df) || !b.Start.Before(dt) {
-				continue
-			}
-			n++
-			if len(lines) < maxMonthLines {
-				lines = append(lines, Component{"text": Lit(e.hm(b.Start) + " " + e.clientName(b)), "tone": e.toneOf(b.ResourceID)})
-			}
+		for len(first) > 0 && first[0].Start.Before(bounds[i+1]) {
+			b := first[0]
+			first = first[1:]
+			lines = append(lines, Component{"text": Lit(e.hm(b.Start) + " " + e.clientName(b)), "tone": e.toneOf(b.ResourceID)})
 		}
+		n := m.Count[i]
 		day := Component{"label": Lit(fmt.Sprint(d.D)), "params": calState{mode: calDay, date: d, who: s.who, svc: s.svc}.params()}
 		if isoDate(d) == isoDate(e.today()) {
 			day["current"] = true
@@ -850,32 +894,50 @@ func (e *env) freeStarts(d engine.Date, cols []Staff, svc string) (map[string]ma
 	if err != nil {
 		return nil, err
 	}
-	return e.freeStartsIn(day, cols, svc)
+	return e.freeStartsIn(e.startSearch(d, layVisits(day.bs)), cols, svc)
+}
+
+func layVisits(bs []Booking) engine.Visits {
+	as := make([]engine.Appointment, len(bs))
+	for i := range bs {
+		as[i] = bs[i].Appointment
+	}
+	return engine.LayVisits(as)
+}
+
+func (e *env) startSearch(d engine.Date, vs engine.Visits) *engine.StartSearch {
+	from, to := e.bounds(d)
+	return engine.NewStartSearch(e.loc, d, vs, from, to, e.policy, e.now)
 }
 
 // freeStartsIn is freeStarts on a day already read: the bookings and rules
 // are read once for every person and service (debug till 2026-12-21).
-func (e *env) freeStartsIn(day slotDay, cols []Staff, svc string) (map[string]map[int64]bool, error) {
+func (e *env) freeStartsIn(search *engine.StartSearch, cols []Staff, svc string) (map[string]map[int64]bool, error) {
 	out := map[string]map[int64]bool{}
 	for _, c := range cols {
 		out[c.ID] = map[int64]bool{}
 		if !c.Active || c.ProviderMastered || !e.isWho(c) {
 			continue // a chair column (orphanLeads) only draws its bookings
 		}
-		for _, sv := range e.services {
+		for i, sv := range e.services {
 			if !sv.Active || !engine.LedByPerson(sv.Service) || (svc != "" && sv.SKU != svc) {
 				continue
 			}
-			req, _ := e.request(sv)
-			slots, err := e.freeSlotsIn(day, c.ID, req, "")
-			if err != nil {
-				if isUserError(err) {
-					continue
+			req, ok := e.reqs[i]
+			if !ok {
+				r, _ := e.request(sv)
+				req = engine.NewStartRequest(r)
+				if e.reqs == nil {
+					e.reqs = map[int]*engine.StartRequest{}
 				}
-				return nil, err
+				e.reqs[i] = req
 			}
-			for _, v := range slots {
-				out[c.ID][v.Start.Unix()] = true
+			rs, ok := e.searchResources(c.ID, sv.Service)
+			if !ok {
+				continue
+			}
+			if err := search.Add(out[c.ID], c.ID, rs, req); err != nil && !isUserError(err) {
+				return nil, err
 			}
 		}
 	}
@@ -954,7 +1016,7 @@ func (e *env) calPickLen(a Ask, s calState, length int) (*Document, error) {
 	if err != nil {
 		return nil, err
 	}
-	cols, msg := e.people(&s, bs)
+	cols, msg := e.people(&s, inUse(bs))
 	if msg != nil {
 		return e.calDocument(s, *msg)
 	}

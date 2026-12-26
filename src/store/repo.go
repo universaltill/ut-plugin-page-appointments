@@ -92,6 +92,11 @@ type Settings struct {
 	// Online are the shop's online-booking rules (ut-docs#8342; settings
 	// online_*). The till applies them only to the online channel.
 	Online engine.OnlineRules
+	// SelfCutoffMin is how many minutes before an online booking its client
+	// may still cancel or move it (setting online_self_cutoff_min, 0..20160;
+	// -1 = never, clients call the shop). nil = never set: the cloud's
+	// default, DefaultSelfCutoffMin (ut-docs#8351).
+	SelfCutoffMin *int
 	// BoardRefreshS asks the till to redraw the queue board every N seconds
 	// (setting board_refresh_s; 0 = off, else 3..60). It needs a till whose
 	// view format knows "refresh" (see the build notes): an older till
@@ -104,6 +109,9 @@ type Settings struct {
 
 // DefaultOfferTTLMin is the default life of a waitlist offer.
 const DefaultOfferTTLMin = 15
+
+// DefaultSelfCutoffMin is the cloud's cut-off while the shop set none.
+const DefaultSelfCutoffMin = 1440
 
 // DefaultSettings are the documented defaults (UK shop).
 func DefaultSettings() Settings {
@@ -124,7 +132,7 @@ func (s Settings) Location() (*time.Location, error) {
 	if s.ShopZone == "Local" || s.ShopZone == "" {
 		return nil, ErrInvalidInput
 	}
-	return time.LoadLocation(s.ShopZone)
+	return Zone(s.ShopZone)
 }
 
 // ---- resources -----------------------------------------------------------
@@ -391,6 +399,8 @@ func (r *Repository) Settings(ctx context.Context) (Settings, error) {
 			s.Online.LeadMin = n
 		case "online_horizon_days":
 			s.Online.HorizonDays = n
+		case "online_self_cutoff_min":
+			s.SelfCutoffMin = &n
 		case "online_auto_confirm":
 			s.Online.AutoConfirm = v == "1"
 		case "online_new_persons":
@@ -481,6 +491,9 @@ func (r *Repository) SaveSettings(ctx context.Context, s Settings) error {
 		(s.BoardRefreshS != 0 && (s.BoardRefreshS < 3 || s.BoardRefreshS > 60)) || s.OfferTTLMin < 1 || s.OfferTTLMin > 1440 {
 		return ErrInvalidInput
 	}
+	if c := s.SelfCutoffMin; c != nil && (*c < -1 || *c > 20160) {
+		return ErrInvalidInput
+	}
 	kv := [][2]string{
 		{"shop_zone", s.ShopZone}, {"currency", s.Currency},
 		{"retention_days", strconv.Itoa(s.RetentionDays)}, {"slot_step_min", strconv.Itoa(s.SlotStepMin)},
@@ -491,6 +504,9 @@ func (r *Repository) SaveSettings(ctx context.Context, s Settings) error {
 		{"online_lead_min", strconv.Itoa(s.Online.LeadMin)}, {"online_horizon_days", strconv.Itoa(s.Online.HorizonDays)},
 		{"online_auto_confirm", strconv.Itoa(b2i(s.Online.AutoConfirm))}, {"online_new_persons", strconv.Itoa(b2i(s.Online.NewPersonsOnline))},
 		{"board_refresh_s", strconv.Itoa(s.BoardRefreshS)}, {"offer_ttl_min", strconv.Itoa(s.OfferTTLMin)},
+	}
+	if s.SelfCutoffMin != nil {
+		kv = append(kv, [2]string{"online_self_cutoff_min", strconv.Itoa(*s.SelfCutoffMin)})
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -801,6 +817,15 @@ func appointments(bs []Booking) []engine.Appointment {
 // transition). The new row's CreatedAt is the time of the reschedule and it
 // keeps the state, the lines and the first name.
 func (r *Repository) Reschedule(ctx context.Context, id string, newStart time.Time, newResourceID, actorUserID string, ov *engine.Override) (Booking, error) {
+	return r.RescheduleAs(ctx, id, r.ids(), newStart, newResourceID, actorUserID, ov)
+}
+
+// RescheduleAs is Reschedule with the new row's id given by the caller (a
+// change the cloud named, so that a second delivery finds the first).
+func (r *Repository) RescheduleAs(ctx context.Context, id, newID string, newStart time.Time, newResourceID, actorUserID string, ov *engine.Override) (Booking, error) {
+	if newID == "" || len(newID) > 128 {
+		return Booking{}, ErrInvalidInput
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	old, err := r.get(ctx, id)
@@ -816,7 +841,7 @@ func (r *Repository) Reschedule(ctx context.Context, id string, newStart time.Ti
 	if err != nil {
 		return Booking{}, err
 	}
-	n, err := engine.Supersede(old.Appointment, newStart.UTC(), newResourceID, r.ids(), r.ids)
+	n, err := engine.Supersede(old.Appointment, newStart.UTC(), newResourceID, newID, r.ids)
 	if err != nil {
 		return Booking{}, err
 	}

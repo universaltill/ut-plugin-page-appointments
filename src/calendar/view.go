@@ -3,9 +3,10 @@ package calendar
 import (
 	"encoding/json"
 	"fmt"
-	"regexp"
 	"sort"
 
+	"github.com/universaltill/ut-plugin-page-appointments/src/flat"
+	"github.com/universaltill/ut-plugin-page-appointments/src/lazyre"
 	"github.com/universaltill/ut-plugin-page-appointments/src/store"
 )
 
@@ -22,7 +23,7 @@ const (
 
 // Component is one view-document component. The view format refuses unknown
 // fields, so builders below are the only place that spells them.
-type Component map[string]any
+type Component = flat.Map
 
 // Document is a v1 view document.
 type Document struct {
@@ -165,12 +166,12 @@ const (
 // component (pluginview/suggestions.go): 20 items, a ref is an id, never prose.
 const maxSuggestions = 20
 
-var suggestionRefRE = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,64}$`)
+var suggestionRefRE = lazyre.New(`^[A-Za-z0-9._:-]{1,64}$`)
 
-var nameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_]{0,63}$`)
+var nameRE = lazyre.New(`^[a-z0-9][a-z0-9_]{0,63}$`)
 
 // rowKeyRE is core's row-key grammar (pluginview itemIDRe).
-var rowKeyRE = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
+var rowKeyRE = lazyre.New(`^[A-Za-z0-9_.-]{1,64}$`)
 
 // CheckDocument validates a document against the parts of the view format
 // this package uses, so a bad document fails a test instead of the till
@@ -271,7 +272,7 @@ func CheckDocument(d Document) []string {
 				sku, _ := ab["sku"].(string)
 				qty, _ := ab["qty"].(int)
 				ref, _ := ab["ref"].(string)
-				if len(eff) != 1 || sku == "" || len(sku) > 128 || qty < 1 || qty > 999 || !suggestionRefRE.MatchString(ref) {
+				if len(eff) != 1 || sku == "" || len(sku) > 128 || qty < 1 || qty > 999 || !suggestionRefRE.Get().MatchString(ref) {
 					add("%s item %d: bad add_to_basket (sku %q qty %d ref %q)", w, i, sku, qty, ref)
 				}
 				if c, ok := ab["customer"]; ok {
@@ -332,7 +333,7 @@ func CheckDocument(d Document) []string {
 					add("%s: %d row_keys for %d rows", w, len(keys), len(rows))
 				}
 				for i, k := range keys {
-					if k != nil && !rowKeyRE.MatchString(*k) {
+					if k != nil && !rowKeyRE.Get().MatchString(*k) {
 						add("%s: row key %d %q", w, i, *k)
 					}
 				}
@@ -347,7 +348,7 @@ func CheckDocument(d Document) []string {
 			seen := map[string]bool{}
 			for _, f := range fs {
 				n, _ := f["name"].(string)
-				if !nameRE.MatchString(n) || seen[n] {
+				if !nameRE.Get().MatchString(n) || seen[n] {
 					add("%s: field name %q", w, n)
 				}
 				seen[n] = true
@@ -429,7 +430,7 @@ func CheckDocument(d Document) []string {
 }
 
 func checkAction(add func(string, ...any), w string, v any) {
-	if s, _ := v.(string); !nameRE.MatchString(s) {
+	if s, _ := v.(string); !nameRE.Get().MatchString(s) {
 		add("%s: action name %v", w, v)
 	}
 }
@@ -488,7 +489,7 @@ func checkTimeGrid(add func(string, ...any), w string, c Component, checkText fu
 		}
 		if k, ok := b["key"].(string); ok {
 			keyed = true
-			if !rowKeyRE.MatchString(k) {
+			if !rowKeyRE.Get().MatchString(k) {
 				add("%s: key %q", bw, k)
 			}
 		}
@@ -519,7 +520,7 @@ func checkTimeGrid(add func(string, ...any), w string, c Component, checkText fu
 		at, _ := s["at"].(int)
 		ci, _ := s["col"].(int)
 		k, _ := s["key"].(string)
-		if at%step != 0 || at < 0 || at+step > minutes || seen[[2]int{ci, at}] || !rowKeyRE.MatchString(k) {
+		if at%step != 0 || at < 0 || at+step > minutes || seen[[2]int{ci, at}] || !rowKeyRE.Get().MatchString(k) {
 			add("%s: at %d col %d key %q", sw, at, ci, k)
 		}
 		seen[[2]int{ci, at}] = true

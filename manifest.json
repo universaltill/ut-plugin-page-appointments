@@ -1,14 +1,14 @@
 {
   "id": "com.universaltill.page-appointments",
   "name": "Appointments",
-  "version": "0.5.0",
-  "description": "Own appointment calendar for service shops: day and week calendar where a time is picked on the grid, each person's own calendar for their sign-in, walk-in queue with call-next and a queue board for a customer screen, check-in, completion with a paid receipt, a waiting list for freed times, visits that hold a room or a chair with processing gaps, protected times, and staff, rooms, services and hours setup. Bookings are kept in the plugin's own database on this till.",
+  "version": "0.7.0",
+  "description": "Own appointment calendar for service shops: day and week calendar where a time is picked on the grid, each person's own calendar for their sign-in, walk-in queue with call-next and a queue board for a customer screen, check-in, completion with a paid receipt, a waiting list for freed times, visits that hold a room or a chair with processing gaps, protected times, and staff, rooms, services and hours setup. Bookings are kept in the plugin's own database on this till. Optional online booking, off until a manager switches it on, on a plan that includes it: the till then sends Universal Till's cloud service your services and prices, the names of the people who serve as shown on the calendar, their working hours and busy times, and the reference of an online booking you cancel or mark a no-show; never a client's name, phone number or email.",
   "author": "Universal Till",
   "website": "https://universaltill.com",
   "canonical_type": "page",
   "runtime": "wasm",
   "device_arch": "any",
-  "min_pos_version": "0.43.0",
+  "min_pos_version": "0.46.0",
   "countries": [
     "GB"
   ],
@@ -23,7 +23,9 @@
     "view:shop",
     "view:users",
     "records:sync",
-    "customers:pick"
+    "customers:pick",
+    "cloud:records",
+    "cloud:directive"
   ],
   "views_used": [
     "catalog.items.v1",
@@ -37,6 +39,59 @@
   "records_forward": {
     "snapshots": [
       "calendar"
+    ]
+  },
+  "settings": [
+    {
+      "key": "online_booking_enabled",
+      "default_value": false,
+      "scope": "global",
+      "type": "bool",
+      "label": "appointments.setting.online_enabled.label",
+      "help": "appointments.setting.online_enabled.help"
+    },
+    {
+      "key": "online_booking_mode",
+      "default_value": "request",
+      "scope": "global",
+      "type": "choice",
+      "label": "appointments.setting.online_mode.label",
+      "help": "appointments.setting.online_mode.help",
+      "options": [
+        {
+          "value": "request",
+          "label": "appointments.setting.online_mode.opt.request"
+        },
+        {
+          "value": "instant",
+          "label": "appointments.setting.online_mode.opt.instant"
+        },
+        {
+          "value": "pause",
+          "label": "appointments.setting.online_mode.opt.pause"
+        }
+      ],
+      "show_when": {
+        "key": "online_booking_enabled",
+        "in": [
+          "true"
+        ]
+      }
+    }
+  ],
+  "cloud_records": {
+    "snapshots": [
+      {
+        "name": "availability",
+        "max_bytes": 262144,
+        "purpose": "function",
+        "personal": [
+          "staff",
+          "client_ref"
+        ],
+        "requires_cap": "online_booking",
+        "requires_setting": "online_booking_enabled"
+      }
     ]
   },
   "retention": {
@@ -66,6 +121,30 @@
     {
       "event": "customer.erased",
       "action": "customer.erased"
+    },
+    {
+      "event": "com.universaltill.page-appointments.booking.created",
+      "action": "booking.created"
+    },
+    {
+      "event": "com.universaltill.page-appointments.online.page",
+      "action": "online.page"
+    },
+    {
+      "event": "com.universaltill.page-appointments.availability.wanted",
+      "action": "availability.wanted"
+    },
+    {
+      "event": "com.universaltill.page-appointments.booking.cancelled",
+      "action": "booking.cancelled"
+    },
+    {
+      "event": "com.universaltill.page-appointments.booking.move",
+      "action": "booking.move"
+    },
+    {
+      "event": "com.universaltill.page-appointments.booking.move_undone",
+      "action": "booking.move_undone"
     }
   ],
   "locales": [

@@ -5,9 +5,10 @@ import (
 	"embed"
 	"encoding/hex"
 	"fmt"
-	"regexp"
 	"sort"
 	"strconv"
+
+	"github.com/universaltill/ut-plugin-page-appointments/src/lazyre"
 )
 
 //go:embed migrations/*.sql
@@ -28,7 +29,7 @@ func (m Migration) Checksum() string {
 	return hex.EncodeToString(sum[:])
 }
 
-var migrationName = regexp.MustCompile(`^([0-9]{4})_([a-z0-9][a-z0-9_-]{0,63})\.sql$`)
+var migrationName = lazyre.New(`^([0-9]{4})_([a-z0-9][a-z0-9_-]{0,63})\.sql$`)
 
 // Migrations returns the embedded migrations in version order.
 func Migrations() ([]Migration, error) {
@@ -38,7 +39,7 @@ func Migrations() ([]Migration, error) {
 	}
 	var out []Migration
 	for _, e := range entries {
-		m := migrationName.FindStringSubmatch(e.Name())
+		m := migrationName.Get().FindStringSubmatch(e.Name())
 		if m == nil {
 			return nil, fmt.Errorf("store: %q is not a NNNN_name.sql migration", e.Name())
 		}

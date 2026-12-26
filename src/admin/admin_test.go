@@ -369,6 +369,14 @@ func TestLocale_EveryKeyDefinedAndUsed(t *testing.T) {
 	used["appointments.admin.types.no"] = true
 	used["appointments.admin.blocks.too_many"] = true // drawn in TestV2Admin_BlocksListBounded
 	used["appointments.retention.reason"] = true
+	// the plugin settings the manifest declares (online booking, 0.6.0):
+	// core draws them; scripts/validate.sh checks every key exists
+	for _, k := range []string{"online_enabled.label", "online_enabled.help", "online_mode.label", "online_mode.help",
+		"online_mode.opt.request", "online_mode.opt.instant", "online_mode.opt.pause"} {
+		used["appointments.setting."+k] = true
+	}
+	// shown only once the cloud sent the page link (TestSettings_OnlinePageLink)
+	used["appointments.admin.settings.online_page"] = true
 	// the 0.4 kind "staff" is offered only to a resource stored with it
 	// (drawn in round3_test.go)
 	used["appointments.admin.resources.kind.staff"] = true
@@ -394,6 +402,14 @@ func TestLocale_EveryKeyDefinedAndUsed(t *testing.T) {
 	for _, k := range []string{"col.to", "err_order", "err_overlap", "err_overnight", "err_range"} {
 		used["appointments.admin.hours."+k] = true
 	}
+	// drawn only where the cloud takes the cut-off or refused an upload
+	// (TestTheSettingsPageFollowsTheCloud draws both)
+	for k := range en {
+		if strings.HasPrefix(k, "appointments.admin.settings.self_cutoff.") {
+			used[k] = true
+		}
+	}
+	used["appointments.admin.settings.field.self_cutoff"], used["appointments.admin.settings.online_refused"] = true, true
 	var missing, unused []string
 	for k := range used {
 		if _, ok := en[k]; !ok {

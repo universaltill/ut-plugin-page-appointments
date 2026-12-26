@@ -21,6 +21,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
+
+	"github.com/universaltill/ut-plugin-page-appointments/src/flat"
 )
 
 // DB is the subset of the host database the repository needs. Placeholders
@@ -33,30 +36,67 @@ type DB interface {
 	Query(ctx context.Context, q string, args ...any) ([]byte, error)
 }
 
-type row map[string]any
+// row is one row of an answer: its columns, which all rows of the answer
+// share, and its values.
+type row struct {
+	*columns
+	vals []flat.Value
+}
+
+// columns are the names of an answer's columns. They are mostly read in the
+// order they were asked for, so the search for one starts after the last one
+// found: cheaper than a map in an interpreted guest (ut-docs#8351).
+type columns struct {
+	names []string
+	next  int
+}
+
+func (r row) val(k string) flat.Value {
+	n := len(r.names)
+	for j := range n {
+		i := r.next + j
+		if i >= n {
+			i -= n
+		}
+		if r.names[i] == k {
+			r.next = i + 1
+			return r.vals[i]
+		}
+	}
+	return flat.Value{}
+}
 
 func (r row) str(k string) string {
-	s, _ := r[k].(string)
-	return s
+	if v := r.val(k); v.Kind == flat.String {
+		return v.Text
+	}
+	return ""
 }
 
 func (r row) i64(k string) int64 {
-	switch v := r[k].(type) {
-	case json.Number:
-		n, err := v.Int64()
+	switch v := r.val(k); v.Kind {
+	case flat.Number:
+		if t := v.Text; len(t) < 19 {
+			n := int64(0)
+			for i := 0; i < len(t); i++ {
+				if t[i] < '0' || t[i] > '9' {
+					n = -1
+					break
+				}
+				n = n*10 + int64(t[i]-'0')
+			}
+			if n >= 0 {
+				return n
+			}
+		}
+		n, err := strconv.ParseInt(v.Text, 10, 64)
 		if err != nil {
-			f, _ := v.Float64()
+			f, _ := strconv.ParseFloat(v.Text, 64)
 			return int64(f)
 		}
 		return n
-	case float64:
-		return int64(v)
-	case int64:
-		return v
-	case int:
-		return int64(v)
-	case bool:
-		if v {
+	case flat.Bool:
+		if v.Text == "true" {
 			return 1
 		}
 	}
@@ -65,7 +105,7 @@ func (r row) i64(k string) int64 {
 
 func (r row) flag(k string) bool { return r.i64(k) != 0 }
 
-// query runs q and decodes the rows, keeping integers exact (UseNumber).
+// query runs q and reads the rows, keeping integers exact.
 func query(ctx context.Context, db DB, q string, args ...any) ([]row, error) {
 	b, err := db.Query(ctx, q, args...)
 	if err != nil {
@@ -75,11 +115,56 @@ func query(ctx context.Context, db DB, q string, args ...any) ([]row, error) {
 	if len(b) == 0 {
 		return nil, nil
 	}
+	if rows, ok := flatRows(string(b)); ok {
+		return rows, nil
+	}
+	return jsonRows(b)
+}
+
+// flatRows reads the answer the host gives, rows of plain values, with the
+// fast reader. Anything else is left to jsonRows.
+func flatRows(b string) ([]row, bool) {
+	t, ok := flat.Table(b)
+	if !ok {
+		return nil, false
+	}
+	cols := &columns{names: t.Cols}
+	rows := make([]row, len(t.Vals))
+	for i, vals := range t.Vals {
+		rows[i] = row{cols, vals}
+	}
+	return rows, true
+}
+
+// jsonRows reads rows of any shape with encoding/json. A nested value reads
+// as null: no column is read as one.
+func jsonRows(b []byte) ([]row, error) {
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.UseNumber()
-	var rows []row
-	if err := dec.Decode(&rows); err != nil {
+	var ms []map[string]any
+	if err := dec.Decode(&ms); err != nil {
 		return nil, fmt.Errorf("store: decode rows: %w", err)
+	}
+	var rows []row
+	if ms != nil {
+		rows = make([]row, len(ms))
+	}
+	for i, m := range ms {
+		r := row{columns: &columns{}}
+		for k, v := range m {
+			var x flat.Value
+			switch v := v.(type) {
+			case string:
+				x = flat.Value{Kind: flat.String, Text: v}
+			case json.Number:
+				x = flat.Value{Kind: flat.Number, Text: v.String()}
+			case bool:
+				x = flat.Value{Kind: flat.Bool, Text: strconv.FormatBool(v)}
+			}
+			r.names = append(r.names, k)
+			r.vals = append(r.vals, x)
+		}
+		rows[i] = r
 	}
 	return rows, nil
 }

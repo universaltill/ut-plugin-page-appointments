@@ -4,13 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/universaltill/ut-plugin-page-appointments/src/engine"
+	"github.com/universaltill/ut-plugin-page-appointments/src/lazyre"
 	"github.com/universaltill/ut-plugin-page-appointments/src/money"
 	"github.com/universaltill/ut-plugin-page-appointments/src/store"
 )
@@ -65,6 +65,16 @@ type Handler struct {
 	// is nil the handler fails closed with DefaultCanAdmin: no operator
 	// (sign-in off) or a manager, admin or owner role.
 	CanAdmin func(*Operator) bool
+	// OnlinePage is the shop's public booking page link (ut-docs#8637), ""
+	// when there is none to show; nil shows none. It is drawn as text.
+	OnlinePage func() string
+	// CloudTakes reports whether the cloud said it decodes an optional field
+	// of the availability upload (online.page "accepts"); nil = none. The
+	// clients' cut-off is offered only where it does (review 2026-12-24).
+	CloudTakes func(field string) bool
+	// UploadRefused is the code the cloud last refused the availability
+	// upload with, "" when it was not refused; nil = not known.
+	UploadRefused func() string
 }
 
 // Error codes shown to the operator; each has a key
@@ -160,7 +170,7 @@ func (h *Handler) HandleAction(ctx context.Context, req ActionRequest) (Response
 		err = h.saveService(ctx, f)
 	case ActEditService:
 		resource = strings.TrimPrefix(req.Row, "s")
-		if !strings.HasPrefix(req.Row, "s") || !skuPattern.MatchString(resource) {
+		if !strings.HasPrefix(req.Row, "s") || !skuPattern.Get().MatchString(resource) {
 			resource, err = "", store.ErrInvalidInput
 		} else {
 			doc, berr := h.build(ctx, req.View, req.Locale, resource, nil)
@@ -265,11 +275,11 @@ func (f formValues) intv(k string) (int, error) {
 	return int(v), nil
 }
 
-var hhmm = regexp.MustCompile(`^([0-9]{1,2}):([0-9]{2})$`)
+var hhmm = lazyre.New(`^([0-9]{1,2}):([0-9]{2})$`)
 
 // parseClock reads "HH:MM" (24:00 allowed as the end of day) as minutes.
 func parseClock(s string) (int, error) {
-	m := hhmm.FindStringSubmatch(strings.TrimSpace(s))
+	m := hhmm.Get().FindStringSubmatch(strings.TrimSpace(s))
 	if m == nil {
 		return 0, store.ErrInvalidInput
 	}
@@ -291,7 +301,7 @@ func parseLocal(loc *time.Location, s string) (time.Time, error) {
 	return t.UTC(), nil
 }
 
-var skuPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+var skuPattern = lazyre.New(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 
 // ---- actions ----------------------------------------------------------------
 
@@ -331,7 +341,7 @@ func (h *Handler) saveResource(ctx context.Context, f formValues) (string, error
 
 func (h *Handler) saveService(ctx context.Context, f formValues) error {
 	sku := f.str("sku")
-	if !skuPattern.MatchString(sku) {
+	if !skuPattern.Get().MatchString(sku) {
 		return store.ErrInvalidInput
 	}
 	dur, err := f.intv("duration_min")
@@ -464,14 +474,15 @@ func (h *Handler) saveSettings(ctx context.Context, f formValues) error {
 	if v := f.str("board_names"); v != "" {
 		cur.BoardNames = v
 	}
-	// engine v2 fields (0.6.0); an older form without them keeps the stored
-	// values. The online rules are not on the form and never read from a
-	// post until online booking is wired (review 2026-12-20 S12): the stored
-	// values stay.
+	// engine v2 and online booking fields; an older form without them keeps
+	// the stored values. Auto-confirm and "new persons online" are not on
+	// the form and never read from a post (review 2026-12-20 S12).
 	for _, p := range []struct {
 		field string
 		dst   *int
-	}{{"board_refresh_s", &cur.BoardRefreshS}, {"offer_ttl_min", &cur.OfferTTLMin}} {
+	}{{"board_refresh_s", &cur.BoardRefreshS}, {"offer_ttl_min", &cur.OfferTTLMin},
+		// online booking (0.6.0): how soon and how far ahead a time is offered
+		{"online_lead_min", &cur.Online.LeadMin}, {"online_horizon_days", &cur.Online.HorizonDays}} {
 		if _, ok := f.m[p.field]; !ok {
 			continue
 		}
@@ -481,12 +492,23 @@ func (h *Handler) saveSettings(ctx context.Context, f formValues) error {
 		}
 		*p.dst = n
 	}
+	// The clients' cut-off: the default stays unset until a manager has
+	// chosen another one, so it is not sent to a cloud that may not know it.
+	if _, ok := f.m["online_self_cutoff"]; ok {
+		n, err := f.intv("online_self_cutoff")
+		if err != nil {
+			return err
+		}
+		if n != store.DefaultSelfCutoffMin || cur.SelfCutoffMin != nil {
+			cur.SelfCutoffMin = &n
+		}
+	}
 	return h.Repo.SaveSettings(ctx, cur)
 }
 
 // ---- per-resource toggle names ------------------------------------------------
 
-var unsafeName = regexp.MustCompile(`[^a-z0-9_]`)
+var unsafeName = lazyre.New(`[^a-z0-9_]`)
 
 type toggle struct{ id, field, label string }
 
@@ -497,7 +519,7 @@ func resourceToggles(rs []store.ResourceRecord) []toggle {
 	seen := map[string]bool{}
 	out := make([]toggle, 0, len(rs))
 	for i, r := range rs {
-		n := "res_" + unsafeName.ReplaceAllString(strings.ToLower(r.ID), "_")
+		n := "res_" + unsafeName.Get().ReplaceAllString(strings.ToLower(r.ID), "_")
 		if len(n) > 56 {
 			n = n[:56]
 		}

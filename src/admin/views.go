@@ -238,6 +238,13 @@ func (h *Handler) timeOffDoc(ctx context.Context, locale string) (Document, erro
 	return newDoc(kTitleTimeOff, cs...), nil
 }
 
+// selfCutoffs are the choices for how late a client may change an online
+// booking, in minutes before the visit; -1 = clients must contact the shop.
+var selfCutoffs = []struct {
+	min int
+	key string
+}{{0, "start"}, {120, "h2"}, {240, "h4"}, {720, "h12"}, {1440, "h24"}, {2880, "h48"}, {-1, "never"}}
+
 func (h *Handler) settingsDoc(ctx context.Context) (Document, error) {
 	s, err := h.Repo.Settings(ctx)
 	if err != nil {
@@ -256,27 +263,56 @@ func (h *Handler) settingsDoc(ctx context.Context) (Document, error) {
 	for _, m := range board.Modes() {
 		names = append(names, Option{Value: string(m), Label: K("appointments.admin.settings.board_names." + string(m))})
 	}
-	return newDoc(kTitleSettings,
+	cutoff := store.DefaultSelfCutoffMin
+	if s.SelfCutoffMin != nil {
+		cutoff = *s.SelfCutoffMin
+	}
+	cutoffs := []Option{}
+	known := false
+	for _, c := range selfCutoffs {
+		cutoffs = append(cutoffs, Option{Value: num(c.min), Label: K("appointments.admin.settings.self_cutoff." + c.key)})
+		known = known || c.min == cutoff
+	}
+	if !known {
+		cutoffs = append(cutoffs, Option{Value: num(cutoff), Label: L(num(cutoff))})
+	}
+	cs := []Component{
 		paragraph("appointments.admin.settings.intro"),
 		paragraph("appointments.admin.settings.privacy"),
 		paragraph("appointments.admin.settings.checkout_handoff_help"),
 		paragraph("appointments.admin.settings.display_help"),
-		form(ActSaveSettings, "appointments.admin.save",
-			Field{Name: "slot_step_min", Label: K("appointments.admin.settings.field.slot_step"), Kind: "select", Options: opts, Value: num(s.SlotStepMin)},
-			Field{Name: "no_show_grace_min", Label: K("appointments.admin.settings.field.no_show_grace"), Kind: "number", Required: true, Value: num(s.NoShowGraceMin)},
-			Field{Name: "late_cancel_hours", Label: K("appointments.admin.settings.field.late_cancel"), Kind: "number", Required: true, Value: num(s.LateCancelHours)},
-			Field{Name: "overrun_min", Label: K("appointments.admin.settings.field.overrun"), Kind: "number", Required: true, Value: num(s.OverrunMin)},
-			Field{Name: "allow_double_booking", Label: K("appointments.admin.settings.field.double_booking"), Kind: "toggle", Value: s.AllowDoubleBooking},
-			Field{Name: "checkout_handoff", Label: K("appointments.admin.settings.field.checkout_handoff"), Kind: "toggle", Value: s.CheckoutHandoff},
-			Field{Name: "retention_days", Label: K("appointments.admin.settings.field.retention"), Kind: "number", Required: true, Value: num(s.RetentionDays)},
-			Field{Name: "shop_zone", Label: K("appointments.admin.settings.field.zone"), Kind: "text", Required: true, Value: s.ShopZone},
-			Field{Name: "currency", Label: K("appointments.admin.settings.field.currency"), Kind: "text", Required: true, Value: s.Currency},
-			Field{Name: "label_pack", Label: K("appointments.admin.settings.field.label_pack"), Kind: "select", Options: packs, Value: s.LabelPack},
-			Field{Name: "board_names", Label: K("appointments.admin.settings.field.board_names"), Kind: "select", Options: names, Value: s.BoardNames},
-			Field{Name: "board_refresh_s", Label: K("appointments.admin.settings.field.board_refresh"), Kind: "number", Required: true, Value: num(s.BoardRefreshS)},
-			Field{Name: "offer_ttl_min", Label: K("appointments.admin.settings.field.offer_ttl"), Kind: "number", Required: true, Value: num(s.OfferTTLMin)},
-			// The online rules (s.Online) are not shown until online booking is
-			// wired (review 2026-12-20 S12); the stored values stay.
-		),
-	), nil
+		paragraph("appointments.admin.settings.online_help"),
+	}
+	// The shop's public booking page, as text to copy (ut-docs#8637): the
+	// cloud sends the link once it has the shop's first availability.
+	if h.OnlinePage != nil {
+		if link := h.OnlinePage(); link != "" {
+			cs = append(cs, paragraph("appointments.admin.settings.online_page"), Paragraph{Type: "text", Text: L(link)})
+		}
+	}
+	if h.UploadRefused != nil && h.UploadRefused() != "" {
+		cs = append(cs, notice("warning", "appointments.admin.settings.online_refused"))
+	}
+	fields := []Field{
+		{Name: "slot_step_min", Label: K("appointments.admin.settings.field.slot_step"), Kind: "select", Options: opts, Value: num(s.SlotStepMin)},
+		{Name: "no_show_grace_min", Label: K("appointments.admin.settings.field.no_show_grace"), Kind: "number", Required: true, Value: num(s.NoShowGraceMin)},
+		{Name: "late_cancel_hours", Label: K("appointments.admin.settings.field.late_cancel"), Kind: "number", Required: true, Value: num(s.LateCancelHours)},
+		{Name: "overrun_min", Label: K("appointments.admin.settings.field.overrun"), Kind: "number", Required: true, Value: num(s.OverrunMin)},
+		{Name: "allow_double_booking", Label: K("appointments.admin.settings.field.double_booking"), Kind: "toggle", Value: s.AllowDoubleBooking},
+		{Name: "checkout_handoff", Label: K("appointments.admin.settings.field.checkout_handoff"), Kind: "toggle", Value: s.CheckoutHandoff},
+		{Name: "retention_days", Label: K("appointments.admin.settings.field.retention"), Kind: "number", Required: true, Value: num(s.RetentionDays)},
+		{Name: "shop_zone", Label: K("appointments.admin.settings.field.zone"), Kind: "text", Required: true, Value: s.ShopZone},
+		{Name: "currency", Label: K("appointments.admin.settings.field.currency"), Kind: "text", Required: true, Value: s.Currency},
+		{Name: "label_pack", Label: K("appointments.admin.settings.field.label_pack"), Kind: "select", Options: packs, Value: s.LabelPack},
+		{Name: "board_names", Label: K("appointments.admin.settings.field.board_names"), Kind: "select", Options: names, Value: s.BoardNames},
+		{Name: "board_refresh_s", Label: K("appointments.admin.settings.field.board_refresh"), Kind: "number", Required: true, Value: num(s.BoardRefreshS)},
+		{Name: "offer_ttl_min", Label: K("appointments.admin.settings.field.offer_ttl"), Kind: "number", Required: true, Value: num(s.OfferTTLMin)},
+		{Name: "online_lead_min", Label: K("appointments.admin.settings.field.online_lead"), Kind: "number", Required: true, Value: num(s.Online.LeadMin)},
+		{Name: "online_horizon_days", Label: K("appointments.admin.settings.field.online_horizon"), Kind: "number", Required: true, Value: num(s.Online.HorizonDays)},
+	}
+	if h.CloudTakes != nil && h.CloudTakes("self_cutoff_min") {
+		fields = append(fields, Field{Name: "online_self_cutoff", Label: K("appointments.admin.settings.field.self_cutoff"), Kind: "select", Options: cutoffs, Value: num(cutoff)})
+	}
+	cs = append(cs, form(ActSaveSettings, "appointments.admin.save", fields...))
+	return newDoc(kTitleSettings, cs...), nil
 }

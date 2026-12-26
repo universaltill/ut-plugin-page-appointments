@@ -9,6 +9,7 @@ package main
 
 import (
 	"encoding/json"
+	"runtime/debug"
 
 	"github.com/universaltill/universal-till/sdk/plugin"
 	_ "time/tzdata" // a wasip1 guest has no system zoneinfo; the engine needs shop time zones
@@ -30,12 +31,20 @@ func (eventPub) Publish(name string, payload []byte) int {
 }
 
 func main() {
+	// The plugin lives for one event and the till allows it 64 MB. Go starts
+	// to collect garbage at 4 MB, which costs a busy week more than it frees,
+	// most of all in an Android till's interpreter (ut-docs#8351): start at
+	// 16 MB, and work harder only near 40.
+	debug.SetGCPercent(400)
+	debug.SetMemoryLimit(40 << 20)
 	plugin.Run(app.Handlers(app.Deps{
 		DB:           hostdb.New(),
 		Catalogue:    hostview.Catalogue{},
 		Receipts:     hostview.Receipts{},
 		Pub:          eventPub{},
 		Records:      app.HostRecords{},
+		Cloud:        app.HostCloud{},
+		Setting:      plugin.SettingsGet,
 		ShopCurrency: hostview.ShopCurrency,
 		ShopName:     hostview.ShopName,
 		Users:        hostview.Users,

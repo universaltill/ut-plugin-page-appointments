@@ -83,6 +83,23 @@ const (
 	SQLInsertEvent   = `INSERT INTO appointment_events (id, appointment_id, at, actor_user_id, kind, from_state, to_state, reason, conflicting_ids) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)`
 	SQLListEvents    = `SELECT id, appointment_id, at, actor_user_id, kind, from_state, to_state, reason, conflicting_ids FROM appointment_events WHERE appointment_id = ?1 ORDER BY rowid`
 
+	// SQLListOverridesFor lists the conflict overrides of the rows named in
+	// ?1 (a JSON array of ids), oldest first: one host call for a view's
+	// double bookings (ut-docs#8351, review round 5 H1).
+	SQLListOverridesFor = `SELECT appointment_id, reason, conflicting_ids FROM appointment_events WHERE kind = 'conflict_override' AND appointment_id IN (SELECT value FROM json_each(?1)) ORDER BY rowid`
+
+	// The month view (ut-docs#8351): counts and the few visits it names, not
+	// every visit. ?1 is a JSON array of the days' starts and the end of the
+	// last one (civil days of the shop's zone, so 23 or 25 hours at a clock
+	// change); ?2 and ?3 are its first and last value. CROSS JOIN keeps the
+	// appointments in the outer loop: one pass over the table, not one a day.
+	SQLMonthCounts = `WITH d AS (SELECT key AS day, value AS from_utc, LEAD(value) OVER (ORDER BY key) AS to_utc FROM json_each(?1)) SELECT d.day AS day, a.resource_id AS resource_id, COUNT(*) AS n FROM appointments a CROSS JOIN d WHERE a.start_utc >= ?2 AND a.start_utc < ?3 AND a.state IN ('booked', 'confirmed', 'checked_in', 'in_service', 'completed') AND a.start_utc >= d.from_utc AND a.start_utc < d.to_utc AND NOT EXISTS (SELECT 1 FROM appointments s WHERE s.supersedes_id = a.id) GROUP BY d.day, a.resource_id ORDER BY d.day, a.resource_id`
+	// SQLMonthFirst: the first ?5 of each day led by a resource in ?4 (JSON).
+	SQLMonthFirst = `WITH d AS (SELECT key AS day, value AS from_utc, LEAD(value) OVER (ORDER BY key) AS to_utc FROM json_each(?1)), f AS (SELECT a.id AS id, a.resource_id AS resource_id, a.start_utc AS start_utc, a.state AS state, a.client_first_name AS client_first_name, ROW_NUMBER() OVER (PARTITION BY d.day ORDER BY a.start_utc, a.id) AS n FROM appointments a CROSS JOIN d WHERE a.start_utc >= ?2 AND a.start_utc < ?3 AND a.state IN ('booked', 'confirmed', 'checked_in', 'in_service', 'completed') AND a.resource_id IN (SELECT value FROM json_each(?4)) AND a.start_utc >= d.from_utc AND a.start_utc < d.to_utc AND NOT EXISTS (SELECT 1 FROM appointments s WHERE s.supersedes_id = a.id)) SELECT id, resource_id, start_utc, state, client_first_name FROM f WHERE n <= ?5 ORDER BY start_utc, id`
+	// SQLResourcesInUse: who leads or is held by a shown visit whose hold
+	// interval meets [?1, ?2), as SQLListCurrent bounds it.
+	SQLResourcesInUse = `SELECT resource_id, MAX(leads) AS leads FROM (SELECT a.resource_id AS resource_id, 1 AS leads FROM appointments a WHERE a.end_utc + a.buffer_min * 60 > ?1 AND a.start_utc < ?2 AND a.state IN ('booked', 'confirmed', 'checked_in', 'in_service', 'completed') AND NOT EXISTS (SELECT 1 FROM appointments s WHERE s.supersedes_id = a.id) UNION SELECT h.resource_id AS resource_id, 0 AS leads FROM appointment_holds h JOIN appointments a ON a.id = h.appointment_id WHERE a.end_utc + a.buffer_min * 60 > ?1 AND a.start_utc < ?2 AND a.state IN ('booked', 'confirmed', 'checked_in', 'in_service', 'completed') AND NOT EXISTS (SELECT 1 FROM appointments s WHERE s.supersedes_id = a.id)) GROUP BY resource_id ORDER BY resource_id`
+
 	// The purge, erasure and reconcile statements never read the table in one
 	// result: the host caps a result at 1 MiB (plugindb MaxResultBytes). They
 	// page by keyset (id > ?1 LIMIT ?2) and select only what they need.
@@ -184,4 +201,29 @@ const (
 	// The CHECK refuses health / special data a second time.
 	SQLUpsertField = `INSERT INTO extension_fields (key, entity, type, label_key, sensitivity, choices, declared_by) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT(key) DO UPDATE SET entity = ?2, type = ?3, label_key = ?4, sensitivity = ?5, choices = ?6, declared_by = ?7`
 	SQLListFields  = `SELECT key, entity, type, label_key, sensitivity, choices, declared_by FROM extension_fields ORDER BY key`
+
+	// Online bookings (migration 0009): the first answer to a cloud booking
+	// id is kept (INSERT OR IGNORE) and read back for a replayed event.
+	SQLInsertOnlineBooking = `INSERT OR IGNORE INTO online_bookings (booking_id, appointment_id, cloud_seq, status, confirmed_by, reply, received_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)`
+	SQLGetOnlineBooking    = `SELECT booking_id, appointment_id, cloud_seq, status, confirmed_by, reply, received_at FROM online_bookings WHERE booking_id = ?1`
+	// SQLOnlineOfAppointment finds the online booking an appointment came
+	// from (the calendar marks it as booked online).
+	SQLOnlineOfAppointment = `SELECT booking_id, appointment_id, cloud_seq, status, confirmed_by, reply, received_at FROM online_bookings WHERE appointment_id = ?1 LIMIT 1`
+	// SQLListOnlineWindow lists the online origin of the rows SQLListCurrent
+	// returns for the same arguments: one host call marks a screen's
+	// bookings made online (the calendar panel reads the day's list).
+	SQLListOnlineWindow = `SELECT o.appointment_id AS appointment_id, o.confirmed_by AS confirmed_by FROM online_bookings o JOIN appointments a ON a.id = o.appointment_id WHERE a.end_utc + a.buffer_min * 60 > ?1 AND a.start_utc < ?2 AND (?3 = '' OR a.resource_id = ?3 OR EXISTS (SELECT 1 FROM appointment_holds x WHERE x.appointment_id = a.id AND x.resource_id = ?3)) AND NOT EXISTS (SELECT 1 FROM appointments s WHERE s.supersedes_id = a.id) ORDER BY o.appointment_id`
+	// SQLListReleasedOnline lists the cloud booking ids whose visit stopped
+	// holding its time (ut-docs#8692). It starts from the live rows (never
+	// superseded) that are cancelled or a no-show and start in [?1, ?2), so
+	// the work is bounded by that window, not by every online booking ever
+	// stored; each is walked BACK along its supersede chain (a move writes a
+	// new row) to the row the cloud's booking became, which is the one
+	// online_bookings names. A desk booking's chain matches no row there.
+	// start_utc is where the visit stood when it ended, booked_start_utc
+	// where the cloud's booking put it: they differ after a move.
+	// UNION, not UNION ALL, so a broken chain cannot loop. Order: visits
+	// from ?3 (now) on, soonest first, then past ones, most recent first, so
+	// LIMIT ?4 drops the oldest history, never an upcoming time.
+	SQLListReleasedOnline = `WITH RECURSIVE back(start_utc, id, prev, own_start) AS (SELECT a.start_utc, a.id, a.supersedes_id, a.start_utc FROM appointments a WHERE a.state IN ('cancelled_by_client', 'cancelled_by_shop', 'no_show') AND a.start_utc >= ?1 AND a.start_utc < ?2 AND NOT EXISTS (SELECT 1 FROM appointments s WHERE s.supersedes_id = a.id) UNION SELECT b.start_utc, p.id, p.supersedes_id, p.start_utc FROM back b JOIN appointments p ON p.id = b.prev WHERE b.prev <> '') SELECT o.booking_id AS booking_id, b.start_utc AS start_utc, b.own_start AS booked_start_utc FROM back b JOIN online_bookings o ON o.appointment_id = b.id ORDER BY b.start_utc < ?3, CASE WHEN b.start_utc >= ?3 THEN b.start_utc ELSE -b.start_utc END, o.booking_id LIMIT ?4`
 )

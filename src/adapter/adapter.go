@@ -20,6 +20,7 @@ package adapter
 import (
 	"context"
 	"errors"
+	"slices"
 	"sort"
 	"time"
 
@@ -155,11 +156,59 @@ func (s *Store) Bookings(from, to time.Time) ([]calendar.Booking, error) {
 	if err != nil {
 		return nil, err
 	}
+	online, err := s.Repo.OnlineIn(s.ctx(), from, to, "")
+	if err != nil {
+		return nil, err
+	}
 	out := make([]calendar.Booking, len(rows))
 	for i, b := range rows {
 		out[i] = toCalendar(b)
+		out[i].Online = online[b.ID]
+	}
+	// Why two visits share a time, for the day view (review round 4 of
+	// ut-docs#8351, B4-L2): one host call for the whole view, and none when
+	// no two visits share staff or a room (round 5, H1).
+	reasons, err := s.Repo.OverlapReasons(s.ctx(), rows)
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		out[i].Overlap = reasons[out[i].ID]
 	}
 	return out, s.withCustomers(out)
+}
+
+// Month returns what the month view shows of the days between bounds: how
+// many visits each day has and the first perDay of them, not every visit
+// (ut-docs#8351). pick chooses whose visits count, from who has any.
+func (s *Store) Month(bounds []time.Time, perDay int, pick func(calendar.InUse) []string) (calendar.Month, error) {
+	leads, held, err := s.Repo.ResourcesInUse(s.ctx(), bounds[0], bounds[len(bounds)-1])
+	if err != nil {
+		return calendar.Month{}, err
+	}
+	who := pick(calendar.InUse{Leads: leads, Held: held})
+	out := calendar.Month{Count: make([]int, len(bounds)-1)}
+	if len(who) == 0 {
+		return out, nil
+	}
+	counts, err := s.Repo.MonthCounts(s.ctx(), bounds)
+	if err != nil {
+		return calendar.Month{}, err
+	}
+	for _, c := range counts {
+		if slices.Contains(who, c.ResourceID) {
+			out.Count[c.Day] += c.N
+		}
+	}
+	rows, err := s.Repo.MonthFirst(s.ctx(), bounds, who, perDay)
+	if err != nil {
+		return calendar.Month{}, err
+	}
+	out.First = make([]calendar.Booking, len(rows))
+	for i, b := range rows {
+		out.First[i] = toCalendar(b)
+	}
+	return out, s.withCustomers(out.First)
 }
 
 // Booking returns one current row. A superseded row is "not found" (N13): a
@@ -178,6 +227,16 @@ func (s *Store) Booking(id string) (calendar.Booking, bool, error) {
 	}
 	one := []calendar.Booking{toCalendar(b)}
 	if err := s.withCustomers(one); err != nil {
+		return calendar.Booking{}, false, err
+	}
+	// Booked on the public page? A move keeps the first row's id in its
+	// chain; only the row the cloud's booking became is marked.
+	if o, found, err := s.Repo.OnlineOf(s.ctx(), id); err != nil {
+		return calendar.Booking{}, false, err
+	} else if found {
+		one[0].Online = o.ConfirmedBy
+	}
+	if one[0].Overlap, err = s.Repo.OverlapReason(s.ctx(), id); err != nil {
 		return calendar.Booking{}, false, err
 	}
 	return one[0], true, nil
